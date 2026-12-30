@@ -53,7 +53,12 @@ namespace CoreZero
         }
 
         /// <summary>Drawn after the player has moved, so wrist UI does not trail the hands.</summary>
-        public void Render(float dt) => view.Render(dt);
+        public void Render(float dt)
+        {
+            for (int i = 0; i < 2; i++)
+                if (handPod[i] != null) handPod[i].Position = player.transform.TransformPoint(previous[i]);
+            view.Render(dt);
+        }
 
         void Hand(int i, float dt, ref HandInput input, HandInput other)
         {

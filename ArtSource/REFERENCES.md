@@ -24,7 +24,6 @@ Echo VR is a **style** reference only (palette, panel language, lighting). No Ec
 | Override lever | "railway signal box lever handle" | Long flat painted bar, grip at top with a squeeze trigger handle alongside, quadrant plate with notches |
 | Grab rail | "ISS EVA handrail close up" | Flat-oval tube held off the surface on two short stanchions |
 
-Still needed before those assets are made: energy cell, flux pickup, hologram UI (wrist radar, mod cards), tracer/bolt effects.
 
 | Asset | Reference viewed | Traits |
 | --- | --- | --- |
@@ -33,3 +32,16 @@ Still needed before those assets are made: energy cell, flux pickup, hologram UI
 | Hologram UI | "holographic tactical map globe sci-fi UI blue" | Translucent cyan globe of latitude/longitude lines, bright pin markers, thin-framed panels |
 | Bolts / tracers | "tracer fire night photo streaks" | Long thin streak, hot bright core, colour fading along the tail |
 | Explosion / hit sparks | "metal sparks burst long exposure black background" | Many thin radial streaks from one centre, hot yellow-white core fading to orange, uneven lengths |
+
+## Audio (synthesised in GameAudio.cs, no recordings)
+
+| Sound | Reference | Traits |
+|---|---|---|
+| Pulse shot | autocannon | Very short noise crack with a falling tone |
+| Rail Lance | electromagnetic railgun | Sharp crack, falling whine, low thump |
+| Arc | tesla coil discharge | Crackling noise chopped at mains frequency |
+| Explosion | metal explosion | Sharp transient, then a low decaying rumble |
+| Alarms | station klaxon | Two alternating square tones; breach is a pulsed low buzzer |
+| Reactor hum | electrical transformer | 60 Hz with 120 and 180 Hz harmonics, slow swell |
+| Ring shift | heavy motor and bearing | Slow swell of low groan and rumble |
+| Pickup, deploy | UI chime, mechanical latch | Rising two-note chime; thud, click, confirm tone |

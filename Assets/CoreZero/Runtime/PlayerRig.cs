@@ -116,7 +116,7 @@ namespace CoreZero
             var hand = hands[i];
             foreach (var cell in cells)
             {
-                if (cell.held || Vector3.Distance(world, cell.transform.position) > cell.radius + grabReach) continue;
+                if (cell.held || !cell.gameObject.activeSelf || Vector3.Distance(world, cell.transform.position) > cell.radius + grabReach) continue;
                 cell.held = true;
                 hand.cell = cell;
                 return;

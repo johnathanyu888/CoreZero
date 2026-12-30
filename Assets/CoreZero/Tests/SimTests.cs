@@ -199,6 +199,35 @@ namespace CoreZero.Tests
         }
 
         [Test]
+        public void TurretBarrelsPointAtTheirTarget()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/CoreZero/Scenes/Arena.unity");
+            var match = Object.FindFirstObjectByType<Match>();
+            var view = match.defense.view;
+            match.defense.seed = 5;
+            var idle = new HandInput { rotation = Quaternion.identity, position = new Vector3(0.3f, -0.2f, 0.3f) };
+            match.Step(Dt, idle, idle);
+            var sim = match.defense.Sim;
+            foreach (var kind in new[] { TurretKind.Repeater, TurretKind.Rail })
+            {
+                var turret = sim.PlaceTurret(kind, (int)kind, 0);
+                Vector3 up = sim.SocketUp(turret.Socket);
+                Vector3 side = Vector3.Cross(up, sim.SocketPosition(turret.Socket)).normalized;
+                turret.Aim = (side + up * 0.35f).normalized;
+                turret.Silenced = 0f;
+                match.defense.Render(Dt);
+                var model = view.ModelOf(turret).transform;
+                var pitch = model.Find("Yaw/Pitch");
+                Assert.IsNotNull(pitch, kind + " has no Yaw/Pitch");
+                Assert.Less(Vector3.Angle(pitch.forward, turret.Aim), 6f, kind.ToString());
+                // The muzzle must really be in front, not behind.
+                var bounds = pitch.GetComponent<MeshFilter>().sharedMesh.bounds;
+                Assert.Greater(bounds.center.z, 0f, kind + " barrel points backwards");
+                sim.Enemies.Clear();
+            }
+        }
+
+        [Test]
         public void ThrownCellOverdrivesATurret()
         {
             var sim = NewSim();

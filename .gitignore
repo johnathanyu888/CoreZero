@@ -18,3 +18,4 @@ test-results*.xml
 /Assets/Screenshots*
 /Assets/CompositionLayers*
 /Assets/XR/UserSimulationSettings*
+/Assets/XR/Temp*

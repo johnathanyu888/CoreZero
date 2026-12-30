@@ -14,15 +14,17 @@ if args[0] == "export":
     for name in names:
         bpy.ops.object.select_all(action="DESELECT")
         objs = tree(roots[name])
+        originals = [o.name for o in objs]
         for o in objs:
-            o.name = o.name.replace("CZ_", "")
+            # Unity finds parts by plain name, so drop the prefix and Blender's ".001" duplicates.
+            o.name = o.name[3:].split(".")[0]
             o.select_set(True)
         bpy.ops.export_scene.fbx(filepath=f"{ROOT}/Assets/CoreZero/Art/Models/{name}.fbx", use_selection=True,
                                  apply_scale_options="FBX_SCALE_UNITS", bake_space_transform=True,
                                  object_types={"MESH", "EMPTY"}, use_mesh_modifiers=True, add_leaf_bones=False, bake_anim=False,
                                  axis_forward="-Z", axis_up="Y", colors_type="LINEAR")
-        for o in objs:
-            o.name = "CZ_" + o.name
+        for o, original in zip(objs, originals):
+            o.name = original
 else:
     scene.render.engine = "BLENDER_EEVEE"
     scene.render.resolution_x = scene.render.resolution_y = 480

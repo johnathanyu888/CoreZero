@@ -11,11 +11,9 @@ namespace CoreZero
         public GameObject[] turretModels; // indexed by TurretKind
         public GameObject[] enemyModels;  // indexed by EnemyKind
         public GameObject fluxModel, podModel;
-        public Transform[] hardpoints;    // one per socket
         public Transform[] levers;
         public Material glow;
         public Transform leftHand, head;
-        public Renderer core;
 
         public Transform[] PaletteSlots { get; private set; }
 
@@ -34,17 +32,25 @@ namespace CoreZero
         readonly HashSet<object> seen = new HashSet<object>();
         readonly List<object> stale = new List<object>();
         readonly List<Effect> effects = new List<Effect>();
-        readonly List<LineRenderer> shots = new List<LineRenderer>(), ghosts = new List<LineRenderer>(), breaches = new List<LineRenderer>(), dots = new List<LineRenderer>();
+        readonly List<LineRenderer> shots = new List<LineRenderer>(), ghosts = new List<LineRenderer>(), breaches = new List<LineRenderer>();
+        readonly ParticleSystem.Particle[] blips = new ParticleSystem.Particle[128];
+        ParticleSystem dots;
         readonly LineRenderer[] radarRings = new LineRenderer[3];
         readonly Transform[] cards = new Transform[3];
         readonly Text[] cardText = new Text[3];
         readonly float[] leverAngle = new float[3];
         ParticleSystem sparks;
-        MaterialPropertyBlock block;
         Transform radar, palette;
         Text status, banner;
         Phase lastPhase;
+        GameAudio sound;
+        Vector3 cardAnchor;
+        readonly Text[] slotTags = new Text[5];
+        (Phase, int, int, int, int) shownStatus;
+        (int, int) shownPalette = (-1, -1);
         float hurt;
+
+        public GameObject ModelOf(object key) => live.TryGetValue(key, out var go) ? go : null;
 
         public void Initialise(Defense owner)
         {
@@ -52,14 +58,16 @@ namespace CoreZero
             sim = owner.Sim;
 
             sparks = BuildSparks();
+            sound = new GameAudio(transform);
 
             radar = new GameObject("Wrist Holo-Sphere").transform;
             radar.SetParent(transform, false);
             Draw.Globe(radar, glow, 0.09f, 0.0008f, new Color(0f, 0.9f, 1f, 0.35f));
             for (int i = 0; i < 3; i++)
                 radarRings[i] = Draw.Circle(radar, glow, 0.09f * sim.Rings[i].radius / Balance.ShellRadius, 0.0012f, new Color(0.6f, 0.9f, 1f, 0.7f), Quaternion.identity);
+            dots = BuildDots();
             status = Draw.Label(radar, new Vector2(520f, 220f), 34, White);
-            status.transform.parent.localPosition = new Vector3(0f, -0.155f, 0f);
+            status.transform.parent.localPosition = new Vector3(0f, 0.135f, 0f);
             status.transform.parent.localScale = Vector3.one * 0.0005f;
 
             palette = new GameObject("Build Palette").transform;
@@ -78,7 +86,7 @@ namespace CoreZero
                 var tag = Draw.Label(slot, new Vector2(240f, 80f), 26, White);
                 tag.transform.parent.localPosition = Vector3.down * 0.075f;
                 tag.transform.parent.localScale = Vector3.one * 0.0004f;
-                tag.name = "tag";
+                slotTags[k] = tag;
                 PaletteSlots[k] = slot;
             }
             palette.gameObject.SetActive(false);
@@ -213,8 +221,6 @@ namespace CoreZero
                     foreach (var e in sim.Enemies)
                         if (Vector3.Distance(e.Position, muzzle) < Balance.Turrets[4].Range) Segment(muzzle, e.Position, Cyan, 0.012f, 0.1f, 0.2f);
             }
-            for (int i = 0; i < hardpoints.Length; i++)
-                hardpoints[i].gameObject.SetActive(true);
         }
 
         void Enemies(float dt)
@@ -304,6 +310,8 @@ namespace CoreZero
         void Events()
         {
             foreach (var fx in sim.Events)
+            {
+                sound.Play(fx);
                 switch (fx.Kind)
                 {
                     case FxKind.Tracer: Segment(fx.From, fx.To, Spark, 0.035f, 0.07f, 0.05f); Burst(fx.To, 2); break;
@@ -314,6 +322,7 @@ namespace CoreZero
                     case FxKind.Pickup: Burst(fx.From, 6); break;
                     case FxKind.Hurt: hurt = 0.4f; break;
                 }
+            }
             sim.Events.Clear();
         }
 
@@ -384,29 +393,35 @@ namespace CoreZero
             if (health <= 0.3f) colour *= 0.7f + 0.5f * Mathf.Abs(Mathf.Sin(sim.Time * 4f));
             if (hurt > 0f) colour = Color.Lerp(colour, Crimson, hurt * 2f);
             Shader.SetGlobalColor(CoreColour, colour * 0.9f);
-            if (core == null) return;
-            block ??= new MaterialPropertyBlock();
-            for (int i = 0; i < core.sharedMaterials.Length; i++)
-                if (core.sharedMaterials[i].name.Contains("Cyan"))
-                {
-                    block.SetColor("_Emission", colour * 2f);
-                    core.SetPropertyBlock(block, i);
-                }
         }
 
         // ---------------------------------------------------------------- wrist, palette, cards
 
-        LineRenderer Dot(int index, Vector3 world, Color colour, float size)
+        /// <summary>All radar blips are particles in one system: a single draw call.</summary>
+        void Dot(int index, Vector3 world, Color colour, float size)
         {
-            while (dots.Count <= index) dots.Add(Draw.Line(radar, glow, 0.006f));
-            var dot = dots[index];
-            Vector3 p = world * (0.09f / Balance.ShellRadius);
-            dot.enabled = true;
-            dot.widthMultiplier = size;
-            dot.SetPosition(0, p - Vector3.right * size * 0.5f);
-            dot.SetPosition(1, p + Vector3.right * size * 0.5f);
-            Draw.Tint(dot, colour);
-            return dot;
+            if (index >= blips.Length) return;
+            blips[index].position = world * (0.09f / Balance.ShellRadius);
+            blips[index].startColor = colour;
+            blips[index].startSize = size;
+            blips[index].remainingLifetime = blips[index].startLifetime = 100f;
+        }
+
+        ParticleSystem BuildDots()
+        {
+            var go = new GameObject("Blips");
+            go.transform.SetParent(radar, false);
+            var system = go.AddComponent<ParticleSystem>();
+            system.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = system.main;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+            main.maxParticles = blips.Length;
+            main.startSpeed = 0f;
+            var emission = system.emission;
+            emission.enabled = false;
+            go.GetComponent<ParticleSystemRenderer>().sharedMaterial = glow;
+            return system;
         }
 
         void Radar()
@@ -422,32 +437,39 @@ namespace CoreZero
             foreach (var t in sim.Turrets) Dot(n++, sim.Position(t), t.Disabled || t.Health < 50f ? new Color(1f, 1f, 0.1f) : Cyan, 0.005f);
             foreach (var cell in defense.cells) if (cell.gameObject.activeSelf) Dot(n++, cell.transform.position, Gold, 0.005f);
             foreach (var b in sim.Breaches) Dot(n++, b * Balance.ShellRadius, new Color(1f, 0.1f, 0.2f, 0.6f), 0.01f);
-            for (int i = n; i < dots.Count; i++) dots[i].enabled = false;
+            dots.SetParticles(blips, Mathf.Min(n, blips.Length));
             status.transform.parent.rotation = Quaternion.LookRotation(status.transform.position - head.position);
 
+            var now = (sim.Phase, sim.Wave, Mathf.CeilToInt(sim.Phase == Phase.Combat ? sim.ShiftWarning : sim.PhaseTime),
+                       sim.Flux, Mathf.RoundToInt(100f * sim.Reactor / sim.ReactorMax));
+            if (now.Equals(shownStatus)) return; // rebuild the text only when it changes
+            shownStatus = now;
             string line = sim.Phase switch
             {
-                Phase.Briefing => $"WAVE {sim.Wave} IN {sim.PhaseTime:0}s",
-                Phase.Combat => sim.ShiftWarning > 0f ? $"RING SHIFT {sim.ShiftWarning:0}s" : $"WAVE {sim.Wave}/{Balance.Waves}",
-                Phase.Intermission => $"CLEAR  next {sim.PhaseTime:0}s",
+                Phase.Briefing => $"WAVE {sim.Wave} IN {now.Item3}s",
+                Phase.Combat => sim.ShiftWarning > 0f ? $"RING SHIFT {now.Item3}s" : $"WAVE {sim.Wave}/{Balance.Waves}",
+                Phase.Intermission => $"CLEAR  next {now.Item3}s",
                 Phase.Draft => "CHOOSE A MOD",
                 Phase.Won => "CORE SECURED",
                 _ => "CORE LOST",
             };
-            status.text = $"{line}\nFLUX {sim.Flux}   CORE {100f * sim.Reactor / sim.ReactorMax:0}%";
+            status.text = $"{line}\nFLUX {sim.Flux}   CORE {now.Item5}%";
         }
 
         void Palette()
         {
             palette.gameObject.SetActive(defense.PaletteOpen);
+            radar.gameObject.SetActive(!defense.PaletteOpen); // they share the space over the wrist
             if (!defense.PaletteOpen) return;
             Vector3 flat = Vector3.ProjectOnPlane(leftHand.position - head.position, Vector3.up);
             palette.SetPositionAndRotation(leftHand.position, Quaternion.LookRotation(flat.sqrMagnitude > 0.001f ? flat : Vector3.forward));
-            for (int k = 0; k < PaletteSlots.Length; k++)
+            var now = (sim.Flux, sim.Mods.Count);
+            if (now.Equals(shownPalette)) return;
+            shownPalette = now;
+            for (int k = 0; k < slotTags.Length; k++)
             {
-                var tag = PaletteSlots[k].GetComponentInChildren<Text>();
-                tag.text = $"{Balance.Turrets[k].Name}\n{sim.Cost((TurretKind)k)}";
-                tag.color = sim.Flux >= sim.Cost((TurretKind)k) ? White : new Color(1f, 0.3f, 0.35f);
+                slotTags[k].text = $"{Balance.Turrets[k].Name}\n{sim.Cost((TurretKind)k)}";
+                slotTags[k].color = sim.Flux >= sim.Cost((TurretKind)k) ? White : new Color(1f, 0.3f, 0.35f);
             }
         }
 
@@ -460,13 +482,20 @@ namespace CoreZero
                 Vector3 forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
                 if (forward == Vector3.zero) forward = Vector3.forward;
                 var facing = Quaternion.LookRotation(forward);
+                cardAnchor = defense.player.transform.position;
                 for (int i = 0; i < 3; i++)
                 {
                     cards[i].SetPositionAndRotation(head.position + facing * new Vector3((i - 1) * 0.36f, -0.12f, 0.55f), facing * Quaternion.Euler(0f, (i - 1) * 22f, 0f));
                     cardText[i].text = Balance.ModText[(int)sim.Offer[i]];
                 }
             }
-            foreach (var card in cards) card.gameObject.SetActive(on);
+            Vector3 drift = defense.player.transform.position - cardAnchor;
+            cardAnchor += drift;
+            foreach (var card in cards)
+            {
+                card.position += drift;
+                card.gameObject.SetActive(on);
+            }
         }
 
         public int CardAt(Vector3 hand)
@@ -481,7 +510,7 @@ namespace CoreZero
             bool end = sim.Phase == Phase.Won || sim.Phase == Phase.Lost;
             banner.text = end ? (sim.Phase == Phase.Won ? "CORE SECURED" : "CORE LOST") + "\npull both triggers to restart" : "";
             if (!end) return;
-            banner.color = sim.Phase == Phase.Won ? Cyan : Crimson;
+            banner.color = sim.Phase == Phase.Won ? Cyan : White; // red on a red-lit arena is unreadable
             var t = banner.transform.parent;
             t.position = head.position + head.forward * 2f;
             t.rotation = Quaternion.LookRotation(head.forward);

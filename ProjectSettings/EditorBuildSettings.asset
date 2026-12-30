@@ -6,8 +6,8 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/CoreZero/Scenes/ZeroGGym.unity
-    guid: d61f0b885ea98b24bb366e1626b4160a
+    path: Assets/CoreZero/Scenes/Arena.unity
+    guid: a4e7db6161f052941b76b16ee17e5f35
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: 4795cb50a01fa694da82bc55611d92af, type: 2}

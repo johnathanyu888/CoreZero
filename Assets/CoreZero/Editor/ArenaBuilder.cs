@@ -14,7 +14,7 @@ namespace CoreZero.EditorTools
     public static class ArenaBuilder
     {
         public const string ScenePath = "Assets/CoreZero/Scenes/Arena.unity";
-        const string Models = "Assets/CoreZero/Art/Models", Generated = "Assets/CoreZero/Generated";
+        const string Models = "Assets/CoreZero/Art/Models", Generated = "Assets/CoreZero/Generated", Meshes = Generated + "/ArenaMeshes.asset";
 
         // Mirrors PALETTE in ArtSource/build_models.py: colour (sRGB), metallic, roughness, emission.
         static readonly (string name, string colour, float metallic, float roughness, float emission)[] Palette =
@@ -25,13 +25,17 @@ namespace CoreZero.EditorTools
             ("Orange", "#FF7A00", 0f, 0.4f, 1.6f), ("Red", "#FF294A", 0f, 0.4f, 1.6f), ("Violet", "#8A55FF", 0f, 0.4f, 1.6f),
         };
 
-        static Dictionary<string, Material> materials;
+        static readonly Dictionary<Mesh, Mesh> baked = new Dictionary<Mesh, Mesh>();
+        static Material hull;
 
         [MenuItem("CoreZero/Rebuild Defense Arena")]
         public static void Build()
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            materials = BuildMaterials();
+            AssetDatabase.DeleteAsset(Meshes); // fully regenerated below
+            AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<BakedMeshes>(), Meshes);
+            baked.Clear();
+            hull = Material("Hull", "CoreZero/Hull");
             var glow = Material("Glow", "CoreZero/Glow");
 
             var sun = new GameObject("Key Light").AddComponent<Light>();
@@ -51,7 +55,7 @@ namespace CoreZero.EditorTools
             var core = new GameObject("Reactor Core").AddComponent<Surface>();
             core.shape = Surface.Shape.Sphere;
             core.radius = Balance.CoreRadius;
-            var reactor = Model("Reactor", core.transform);
+            Model("Reactor", core.transform);
 
             var ringData = new[]
             {
@@ -76,15 +80,15 @@ namespace CoreZero.EditorTools
 
             // Sockets come from the simulation so art and logic cannot disagree.
             var layout = new Sim(rings, 1);
-            var hardpoints = new Transform[layout.Sockets.Length];
-            for (int i = 0; i < hardpoints.Length; i++)
+            for (int i = 0; i < layout.Sockets.Length; i++)
             {
                 var socket = layout.Sockets[i];
                 var point = Model("Hardpoint", rings[socket.Ring].transform);
                 point.transform.localPosition = socket.Local - socket.LocalUp * 0.05f;
                 point.transform.localRotation = Quaternion.FromToRotation(Vector3.up, socket.LocalUp);
-                hardpoints[i] = point.transform;
             }
+
+            for (int i = 0; i < rings.Length; i++) Merge(rings[i].transform, "Ring" + i);
 
             var levers = new Transform[rings.Length];
             for (int i = 0; i < rings.Length; i++)
@@ -142,6 +146,8 @@ namespace CoreZero.EditorTools
             hud.player = rig;
             hud.vignette = GymBuilder.BuildVignette(camera.transform);
             hud.readout = GymBuilder.BuildReadout(camera.transform);
+            var panel = hud.readout.GetComponentInParent<Canvas>().transform;
+            panel.localPosition += Vector3.down * 0.22f; // clear of the build palette
 
             var templates = new GameObject("Templates").transform;
             GameObject Template(string name)
@@ -158,12 +164,10 @@ namespace CoreZero.EditorTools
             view.enemyModels = new[] { "Swarmer", "Leech", "Breacher", "Disruptor", "Hijacker" }.Select(Template).ToArray();
             view.fluxModel = Template("Flux");
             view.podModel = Template("SeedPod");
-            view.hardpoints = hardpoints;
             view.levers = levers;
             view.glow = glow;
             view.leftHand = rig.handVisuals[0];
             view.head = camera.transform;
-            view.core = reactor.GetComponentsInChildren<Renderer>().First();
 
             defense.match = match;
             defense.player = rig;
@@ -189,14 +193,103 @@ namespace CoreZero.EditorTools
             if (asset == null) throw new System.IO.FileNotFoundException($"Model {name}.fbx is missing; run ArtSource/render_export.py.");
             var go = (GameObject)Object.Instantiate(asset, parent, false);
             go.name = name;
-            foreach (var renderer in go.GetComponentsInChildren<Renderer>(true))
+            foreach (var filter in go.GetComponentsInChildren<MeshFilter>(true))
             {
-                renderer.sharedMaterials = renderer.sharedMaterials
-                    .Select(m => materials.TryGetValue(m.name.Replace("CZ_", ""), out var ours) ? ours : materials["Slate"]).ToArray();
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.receiveShadows = false;
+                var source = filter.sharedMesh;
+                if (!baked.TryGetValue(source, out var mesh))
+                    baked[source] = mesh = Bake($"{name}_{filter.name}", name == "Reactor", new[] { (filter, Matrix4x4.identity) });
+                Assign(filter, mesh, filter.GetComponent<MeshRenderer>());
             }
             return go;
+        }
+
+        /// <summary>Fold everything that moves as one under root into a single mesh: one draw call.</summary>
+        static void Merge(Transform root, string name)
+        {
+            var parts = root.GetComponentsInChildren<MeshFilter>()
+                .Select(f => (f, root.worldToLocalMatrix * f.transform.localToWorldMatrix)).ToArray();
+            var mesh = Bake(name, false, parts, rebake: true);
+            var objects = root.Cast<Transform>().Select(t => t.gameObject).ToArray();
+            foreach (var child in objects) Object.DestroyImmediate(child);
+            Assign(root.gameObject.AddComponent<MeshFilter>(), mesh, root.gameObject.AddComponent<MeshRenderer>());
+        }
+
+        static void Assign(MeshFilter filter, Mesh mesh, MeshRenderer renderer)
+        {
+            filter.sharedMesh = mesh;
+            renderer.sharedMaterials = new[] { hull };
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+        }
+
+        /// <summary>Write each material's look into the vertices, so one material serves every model.</summary>
+        static Mesh Bake(string name, bool reactor, (MeshFilter filter, Matrix4x4 matrix)[] parts, bool rebake = false)
+        {
+            var positions = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var colours = new List<Color>();
+            var surfaces = new List<Vector2>();
+            var emissions = new List<Vector4>();
+            var triangles = new List<int>();
+            foreach (var (filter, matrix) in parts)
+            {
+                var source = filter.sharedMesh;
+                var vertices = source.vertices;
+                var sourceNormals = source.normals;
+                if (rebake) // already baked: copy straight through
+                {
+                    var c = source.colors;
+                    var m = source.uv;
+                    var e = new List<Vector4>();
+                    source.GetUVs(1, e);
+                    int offset = positions.Count;
+                    for (int v = 0; v < vertices.Length; v++)
+                    {
+                        positions.Add(matrix.MultiplyPoint3x4(vertices[v]));
+                        normals.Add(matrix.MultiplyVector(sourceNormals[v]).normalized);
+                        colours.Add(c[v]);
+                        surfaces.Add(m[v]);
+                        emissions.Add(e[v]);
+                    }
+                    foreach (int index in source.triangles) triangles.Add(offset + index);
+                    continue;
+                }
+                var occlusion = source.colors;
+                var materials = filter.GetComponent<MeshRenderer>().sharedMaterials;
+                for (int sub = 0; sub < source.subMeshCount; sub++)
+                {
+                    string key = materials[sub].name.Replace("CZ_", "");
+                    var look = Palette.FirstOrDefault(p => p.name == key);
+                    if (look.name == null) look = Palette[1];
+                    ColorUtility.TryParseHtmlString(look.colour, out var colour);
+                    colour = colour.linear;
+                    var map = new Dictionary<int, int>();
+                    foreach (int old in source.GetTriangles(sub))
+                    {
+                        if (!map.TryGetValue(old, out int index))
+                        {
+                            map[old] = index = positions.Count;
+                            positions.Add(matrix.MultiplyPoint3x4(vertices[old]));
+                            normals.Add(matrix.MultiplyVector(sourceNormals[old]).normalized);
+                            colours.Add(new Color(colour.r, colour.g, colour.b, occlusion.Length > 0 ? occlusion[old].r : 1f));
+                            surfaces.Add(new Vector2(look.metallic, look.roughness));
+                            Vector4 glow = (Vector4)(colour * look.emission);
+                            glow.w = reactor && look.name == "Cyan" ? 1f : 0f;
+                            emissions.Add(glow);
+                        }
+                        triangles.Add(index);
+                    }
+                }
+            }
+            var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
+            mesh.SetVertices(positions);
+            mesh.SetNormals(normals);
+            mesh.SetColors(colours);
+            mesh.SetUVs(0, surfaces);
+            mesh.SetUVs(1, emissions);
+            mesh.SetTriangles(triangles, 0);
+            AssetDatabase.AddObjectToAsset(mesh, Meshes);
+            return mesh;
         }
 
         static Material Material(string name, string shader)
@@ -208,22 +301,6 @@ namespace CoreZero.EditorTools
             material.enableInstancing = true;
             EditorUtility.SetDirty(material);
             return material;
-        }
-
-        static Dictionary<string, Material> BuildMaterials()
-        {
-            var made = new Dictionary<string, Material>();
-            foreach (var (name, hex, metallic, roughness, emission) in Palette)
-            {
-                var material = Material(name, "CoreZero/Hull");
-                ColorUtility.TryParseHtmlString(hex, out var colour);
-                material.SetColor("_BaseColor", colour);
-                material.SetFloat("_Metallic", metallic);
-                material.SetFloat("_Roughness", roughness);
-                material.SetColor("_Emission", colour.linear * emission);
-                made[name] = material;
-            }
-            return made;
         }
 
         /// <summary>HDR bloom for PCVR. The Quest profile has HDR off, so this stays a no-op there.</summary>
