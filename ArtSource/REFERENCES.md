@@ -35,13 +35,14 @@ Echo VR is a **style** reference only (palette, panel language, lighting). No Ec
 
 ## Audio (synthesised in GameAudio.cs, no recordings)
 
-| Sound | Reference | Traits |
+References are written descriptions found by web search; nobody has compared the result by ear.
+
+| Sound | Source | Traits used |
 |---|---|---|
-| Pulse shot | autocannon | Very short noise crack with a falling tone |
-| Rail Lance | electromagnetic railgun | Sharp crack, falling whine, low thump |
-| Arc | tesla coil discharge | Crackling noise chopped at mains frequency |
-| Explosion | metal explosion | Sharp transient, then a low decaying rumble |
-| Alarms | station klaxon | Two alternating square tones; breach is a pulsed low buzzer |
-| Reactor hum | electrical transformer | 60 Hz with 120 and 180 Hz harmonics, slow swell |
-| Ring shift | heavy motor and bearing | Slow swell of low groan and rumble |
-| Pickup, deploy | UI chime, mechanical latch | Rising two-note chime; thud, click, confirm tone |
+| Pulse shot | Sound-library descriptions of a 30 mm autocannon close shot (elevenlabs.io, artlist.io) | Muzzle blast, low thump, bolt clack |
+| Rail Lance | https://warhammer40k.fandom.com/wiki/Railgun (fiction; no real recording found) | Whip crack, falling whine, low thump |
+| Arc | https://richieburnett.co.uk/wavefrms.html | Erratic buzz at about 150 breaks per second |
+| Explosion | https://sonilo.com/ai-music/explosion-sound-effect-guide | Cracking transient, body, long rumble |
+| Reactor hum | https://electrical-engineering-portal.com/sources-of-sound-in-transformers | Twice mains frequency (120 Hz) and even harmonics |
+
+**Unsourced** (no usable reference found, placeholders): alarm and breach klaxons, ring-shift groan, hurt thump, pickup and deploy cues.

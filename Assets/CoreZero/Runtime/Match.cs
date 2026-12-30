@@ -25,8 +25,8 @@ namespace CoreZero
         void OnEnable()
         {
             map = new InputActionMap("hands");
-            actions = new InputAction[2, 8];
-            string[] controls = { "devicePosition", "deviceRotation", "gripPressed", "primaryButton", "secondaryButton", "thumbstickClicked", "thumbstick", "triggerPressed" };
+            actions = new InputAction[2, 9];
+            string[] controls = { "devicePosition", "deviceRotation", "gripPressed", "primaryButton", "secondaryButton", "thumbstickClicked", "thumbstick", "triggerPressed", "pointerRotation" };
             for (int h = 0; h < 2; h++)
                 for (int c = 0; c < controls.Length; c++)
                     actions[h, c] = map.AddAction($"{h}{controls[c]}", InputActionType.PassThrough,
@@ -64,7 +64,9 @@ namespace CoreZero
 
         HandInput Read(int h)
         {
-            var rotation = actions[h, 1].ReadValue<Quaternion>();
+            // Aim with the pointer pose; the device (grip) pose is tilted well away from where a hand points.
+            var rotation = actions[h, 8].ReadValue<Quaternion>();
+            if (rotation == default) rotation = actions[h, 1].ReadValue<Quaternion>();
             return new HandInput
             {
                 position = actions[h, 0].ReadValue<Vector3>(),

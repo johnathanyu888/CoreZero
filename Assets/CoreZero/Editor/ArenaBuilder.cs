@@ -303,7 +303,7 @@ namespace CoreZero.EditorTools
             return material;
         }
 
-        /// <summary>HDR bloom for PCVR. The Quest profile has HDR off, so this stays a no-op there.</summary>
+        /// <summary>HDR bloom for PCVR. ProjectSetup strips post-processing from the Quest renderer.</summary>
         static void BuildBloom()
         {
             const string path = Generated + "/Bloom.asset";

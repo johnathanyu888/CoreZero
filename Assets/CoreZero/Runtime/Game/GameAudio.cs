@@ -26,9 +26,9 @@ namespace CoreZero
 
             clips = new AudioClip[Enum.GetValues(typeof(FxKind)).Length];
             void Make(FxKind kind, float length, Func<float, float> wave) => clips[(int)kind] = Clip(kind.ToString(), length, wave);
-            Make(FxKind.Tracer, 0.09f, t => (Noise() * 0.5f + Sweep(900f, 200f, t, 0.09f)) * Mathf.Exp(-45f * t) * 0.5f);
+            Make(FxKind.Tracer, 0.09f, t => (Noise() * Mathf.Exp(-60f * t) + Sine(90f, t) * Mathf.Exp(-30f * t) + Noise() * Mathf.Exp(-900f * (t - 0.06f) * (t - 0.06f) * 8f) * 0.3f) * 0.45f);
             Make(FxKind.Bolt, 0.18f, t => Sweep(1500f, 300f, t, 0.18f) * Mathf.Exp(-18f * t) * 0.5f);
-            Make(FxKind.Arc, 0.2f, t => Noise() * (Sine(120f, t) > 0.3f ? 1f : 0.15f) * Mathf.Exp(-12f * t) * 0.5f);
+            Make(FxKind.Arc, 0.2f, t => Noise() * (Sine(150f, t) > 0.3f ? 1f : 0.15f) * Mathf.Exp(-12f * t) * 0.5f);
             Make(FxKind.Beam, 0.55f, t => (Noise() * Mathf.Exp(-30f * t) + Sweep(2600f, 500f, t, 0.55f) * 0.4f + Sine(60f, t) * 0.5f) * Mathf.Exp(-6f * t) * 0.7f);
             Make(FxKind.Burst, 0.6f, t => (Rumble(0.12f) * 2.5f + Noise() * Mathf.Exp(-40f * t)) * Mathf.Exp(-6f * t) * 0.6f);
             Make(FxKind.Alarm, 0.9f, t => Mathf.Sign(Sine(t % 0.45f < 0.22f ? 740f : 555f, t)) * 0.18f);
@@ -43,7 +43,7 @@ namespace CoreZero
 
             // Reactor hum: a whole number of cycles per second, so the loop is seamless.
             var hum = Source(parent, "Reactor Hum", 8f);
-            hum.clip = Clip("Hum", 2f, t => (Sine(60f, t) + Sine(120f, t) * 0.5f + Sine(180f, t) * 0.25f) * (0.8f + 0.2f * Sine(1f, t)) * 0.3f);
+            hum.clip = Clip("Hum", 2f, t => (Sine(120f, t) + Sine(240f, t) * 0.4f + Sine(360f, t) * 0.2f) * (0.8f + 0.2f * Sine(1f, t)) * 0.25f);
             hum.loop = true;
             hum.volume = 0.6f;
             if (Application.isPlaying) hum.Play();
@@ -73,8 +73,9 @@ namespace CoreZero
         public void Play(Fx fx)
         {
             int kind = (int)fx.Kind;
-            // Fences and beams repeat every tick; one voice per kind every 70 ms is enough.
-            if (!Application.isPlaying || Time.time - lastPlayed[kind] < 0.07f) return;
+            // Fences and the overdriven beam fire every tick, so give them a longer gap.
+            float gap = fx.Kind == FxKind.Beam ? 0.45f : fx.Kind == FxKind.Arc ? 0.15f : 0.07f;
+            if (!Application.isPlaying || Time.time - lastPlayed[kind] < gap) return;
             lastPlayed[kind] = Time.time;
             var source = sources[next];
             next = (next + 1) % sources.Length;

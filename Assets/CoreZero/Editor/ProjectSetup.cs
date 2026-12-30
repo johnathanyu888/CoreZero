@@ -34,6 +34,10 @@ namespace CoreZero.EditorTools
             quest.renderScale = 1f;
             quest.supportsHDR = false;
             var pc = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
+            // Post passes force an intermediate target on Quest and can undo foveation.
+            var mobile = AssetDatabase.LoadAssetAtPath<UniversalRendererData>("Assets/Settings/Mobile_Renderer.asset");
+            mobile.postProcessData = null;
+            EditorUtility.SetDirty(mobile);
             pc.supportsHDR = true;
             pc.msaaSampleCount = 4;
             EditorUtility.SetDirty(pc); // shortcut: no HDR/bloom until the Phase 4 look-dev pass.

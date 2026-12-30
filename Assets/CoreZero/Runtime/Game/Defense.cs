@@ -124,7 +124,7 @@ namespace CoreZero
                     return true;
                 }
             for (int r = 0; r < levers.Length; r++)
-                if (Vector3.Distance(world, levers[r].position + levers[r].up * 0.7f) < 0.3f)
+                if (Vector3.Distance(world, LeverGrip(r)) < 0.3f)
                 {
                     if (Sim.Phase == Phase.Briefing || Sim.Phase == Phase.Intermission) Sim.ReadyUp();
                     else Sim.PullLever(r);
@@ -132,6 +132,14 @@ namespace CoreZero
                     return true;
                 }
             return false;
+        }
+
+        /// <summary>Where the hand holds a lever: near the top of its tilted handle.</summary>
+        public Vector3 LeverGrip(int ring)
+        {
+            var handle = levers[ring].Find("Handle");
+            var bounds = handle.GetComponent<MeshFilter>().sharedMesh.bounds;
+            return handle.TransformPoint(new Vector3(bounds.center.x, bounds.max.y - 0.12f, bounds.center.z));
         }
 
         Turret DamagedTurretAlong(Vector3 from, Vector3 direction)

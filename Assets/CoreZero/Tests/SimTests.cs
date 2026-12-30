@@ -228,6 +228,28 @@ namespace CoreZero.Tests
         }
 
         [Test]
+        public void GrippingTheVisibleLeverHandleWorks()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/CoreZero/Scenes/Arena.unity");
+            var match = Object.FindFirstObjectByType<Match>();
+            var defense = match.defense;
+            defense.seed = 5;
+            var idle = new HandInput { rotation = Quaternion.identity, position = new Vector3(-0.3f, -0.2f, 0.3f) };
+            var right = idle;
+            match.Step(Dt, idle, idle);
+            var handle = defense.levers[1].Find("Handle");
+            var top = handle.GetComponent<Renderer>().bounds.center;
+            Assert.Less(Vector3.Distance(defense.LeverGrip(1), top), 0.8f);
+            Assert.Greater(Vector3.Dot(defense.LeverGrip(1) - handle.position, defense.levers[1].up), 0.4f, "grip is up the handle");
+            Assert.AreEqual(Phase.Briefing, defense.Sim.Phase);
+            right.position = match.player.transform.InverseTransformPoint(defense.LeverGrip(1));
+            right.grip = true;
+            match.Step(Dt, idle, right);
+            match.Step(Dt, idle, right);
+            Assert.AreEqual(Phase.Combat, defense.Sim.Phase);
+        }
+
+        [Test]
         public void ThrownCellOverdrivesATurret()
         {
             var sim = NewSim();

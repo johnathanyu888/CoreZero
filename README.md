@@ -41,5 +41,7 @@ Tests: Window > General > Test Runner > EditMode.
 - The simulation runs in one `Update` loop with analytic collision, not Rigidbodies, so a gripped ring cannot jitter against the camera.
 - Input uses the Input System directly, not the XR Interaction Toolkit.
 - Materials are baked into vertex colours instead of ORM texture maps, to keep draw calls low (about 120 in the editor, mono).
-- Sound uses Unity's 3D panning, without HRTF.
-- Not built: 6-DOF pitch/roll option, co-op.
+- Sound is synthesised and uses Unity's 3D panning, without HRTF. It has not been checked by ear.
+- Energy Cells restore the reactor directly; there are no separate shield pylons.
+- Simplified: enemy and effect views are pooled, but the combat loop is not allocation-free, and enemy steering is not Burst-jobified.
+- Not built: co-op, 6-DOF pitch/roll option, bulkhead shutters, turret unfold animation, haptics, turret low-health alarm, dust motes, reflection probes, trim-sheet/ORM and detail-normal textures.

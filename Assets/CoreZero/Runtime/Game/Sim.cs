@@ -143,7 +143,7 @@ namespace CoreZero
         {
             if (Phase == Phase.Won || Phase == Phase.Lost) return;
             Reactor = Mathf.Max(0f, Reactor - amount);
-            Events.Add(new Fx(FxKind.Hurt, Vector3.zero));
+            if (amount >= 1f) Events.Add(new Fx(FxKind.Hurt, Vector3.zero)); // not for per-tick drain
             if (Reactor <= 0f) Phase = Phase.Lost;
         }
 
