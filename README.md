@@ -9,7 +9,7 @@ The game builds for Quest and Windows and plays through in automated tests. **It
 - **Phases 0-1 (XR, zero-G movement):** in.
 - **Phases 2-3 (tower defense):** reactor, three shifting rings, five turrets, five enemy types, Energy Cells, Flux, override levers, 12 waves and upgrade cards are in.
 - **Phase 4 (visuals, audio):** reference-based models, baked occlusion, two-tone station lighting with shot and explosion lights, synthesised sound.
-- **Interface:** title, pause, settings, controls and results menus; icons; animated holographic panels. Fonts: Orbitron and Rajdhani (SIL OFL, licences in `Assets/CoreZero/Resources/Fonts`).
+- **Interface:** title, pause, settings, controls and results menus; picture cards and terminal screens after Echo VR. Font: Share Tech Mono (SIL OFL, licences in `Assets/CoreZero/Resources/Fonts`).
 - **Phase 5 (co-op):** not started.
 
 ## Controls

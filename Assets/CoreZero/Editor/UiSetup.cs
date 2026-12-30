@@ -23,8 +23,7 @@ namespace CoreZero.EditorTools
         {
             Directory.CreateDirectory(UiFolder);
             AssetDatabase.Refresh();
-            Font("Orbitron", "Orbitron.ttf");
-            Font("Rajdhani", "Rajdhani-SemiBold.ttf");
+            Font("ShareTechMono", "ShareTechMono.ttf");
             string path = UiFolder + "/Panel.mat";
             if (AssetDatabase.LoadAssetAtPath<Material>(path) == null)
                 AssetDatabase.CreateAsset(new Material(Shader.Find("CoreZero/Panel")), path);

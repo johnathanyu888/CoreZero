@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: f8dc42e850bbe544aa2f4a526e0830c1
+guid: 27f609ac3b8fa5649b8f020f18636354
 TrueTypeFontImporter:
   externalObjects: {}
   serializedVersion: 4
@@ -9,7 +9,7 @@ TrueTypeFontImporter:
   characterPadding: 1
   includeFontData: 1
   fontNames:
-  - Rajdhani
+  - Share Tech Mono
   fallbackFontReferences: []
   customCharacters: 
   fontRenderingMode: 0

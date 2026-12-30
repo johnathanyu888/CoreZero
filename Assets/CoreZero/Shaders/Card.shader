@@ -3,7 +3,7 @@
 // uv0 = position in metres from the centre, uv1 = (half width, half height, corner cut, hover).
 Shader "CoreZero/Card"
 {
-    Properties { _MainTex ("Art", 2D) = "white" {} _Fade ("Label fade", Range(0, 1)) = 1 }
+    Properties { _MainTex ("Art", 2D) = "white" {} _Fade ("Label fade", Range(0, 1)) = 1 _Border ("Border metres", Float) = 0.0026 }
     SubShader
     {
         Tags { "Queue" = "Transparent+900" "RenderType" = "Transparent" "RenderPipeline" = "UniversalPipeline" }
@@ -18,7 +18,7 @@ Shader "CoreZero/Card"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
-            float _Fade;
+            float _Fade, _Border;
 
             struct Attributes { float4 position : POSITION; float4 color : COLOR; float2 local : TEXCOORD0; float4 shape : TEXCOORD1; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 position : SV_POSITION; float4 color : COLOR; float2 local : TEXCOORD0; float4 shape : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
@@ -44,7 +44,7 @@ Shader "CoreZero/Card"
                 float aa = max(fwidth(d), 1e-5);
 
                 float inside = saturate(0.5 - d / aa);
-                float border = saturate(0.5 + (d + lerp(0.0026, 0.0055, hover)) / aa);
+                float border = saturate(0.5 + (d + lerp(_Border, 0.0055, hover)) / aa) * step(1e-4, _Border + hover);
                 float3 art = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, p / (2.0 * half_) + 0.5).rgb * i.color.rgb;
                 float fade = _Fade * saturate((-p.y / half_.y + 0.05) * 1.25);
                 art = lerp(art, float3(0.022, 0.012, 0.055), fade * 0.88) * (1.0 + 0.18 * hover);

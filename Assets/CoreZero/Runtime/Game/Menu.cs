@@ -17,14 +17,13 @@ namespace CoreZero
         {
             public string Id;
             public Transform Root;
-            public Mesh Panel;
+            public Mesh Panel; // null for the arrows, which only scale on hover
             public Vector2 Size;
-            public float Cut = Menu.Cut;
+            public float Cut;
             public Action Press;
             public float Hover;
         }
 
-        const float Cut = 0.022f;
         readonly Defense defense;
         readonly PlayerRig player;
         readonly Material glow;
@@ -50,8 +49,9 @@ namespace CoreZero
             {
                 lasers[i] = Draw.Line(anchor, glow, 0.004f);
                 lasers[i].sortingOrder = 9;
-                Draw.Tint(lasers[i], Ui.Cyan, 0.1f);
-                dots[i] = Ui.Draw(anchor, Icon.Core, 0.018f, Ui.White, order: 9);
+                Draw.Tint(lasers[i], Ui.TealBright, 0.1f);
+                dots[i] = Ui.Node("dot", anchor);
+                Ui.Box(dots[i], 0f, 0f, 0.016f, 0.016f, 0.005f, Color.white, 9);
                 lasers[i].enabled = false;
                 dots[i].gameObject.SetActive(false);
             }
@@ -114,7 +114,7 @@ namespace CoreZero
                 if (b.Hover > 0f) hover = b.Hover = Mathf.Max(0f, b.Hover - dt * 5f);
                 float grown = Ui.Back((age - 0.12f - k * 0.06f) * 5f);
                 b.Root.localScale = Vector3.one * (grown * (1f + 0.05f * hover));
-                Ui.Highlight(b.Panel, b.Size, b.Cut, hover);
+                if (b.Panel != null) Ui.Highlight(b.Panel, b.Size, b.Cut, hover);
             }
             Point(0, left);
             Point(1, right);
@@ -202,156 +202,146 @@ namespace CoreZero
             root.SetPositionAndRotation(menuPose.position, menuPose.rotation);
             root.localScale = Ui.Unfold(0f);
             var sim = defense.Sim;
+            // Every screen is the same terminal, so moving between them only swaps what is on it.
+            Ui.Terminal(root, 1.18f, 0.83f, Ui.Backdrop);
+            Ui.Box(root, 0f, -0.19f, 0.9f, 0.005f, 0f, Ui.Ink, 5);
             switch (Current)
             {
                 case Screen.Title:
-                    Title();
+                    Header("COREZERO", null);
+                    Card("Controls", "controls", -0.31f, "CONTROLS", "HOW TO PLAY", () => Show(Screen.Controls));
+                    Card("Launch", "launch", 0f, "LAUNCH", "WAVES : " + Balance.Waves, Close);
+                    Card("Settings", "settings", 0.31f, "SETTINGS", "COMFORT + SOUND", () => Show(Screen.Settings));
+                    Bar("Quit", 0f, 0.46f, "QUIT TO DESKTOP", Application.Quit);
                     break;
                 case Screen.Pause:
-                    Frame(new Vector2(0.68f, 0.82f), "PAUSED", $"WAVE {sim.Wave} OF {Balance.Waves}", Ui.Cyan, 0.06f);
-                    Add("Resume", Icon.Play, 0.13f, Close);
-                    Add("Restart", Icon.Retry, 0.04f, () => Reload(true));
-                    Add("Settings", Icon.Gear, -0.05f, () => Show(Screen.Settings));
-                    Add("Controls", Icon.Help, -0.14f, () => Show(Screen.Controls));
-                    Add("Main menu", Icon.Back, -0.23f, () => Reload(false));
+                    Header("PAUSED", $"WAVE {sim.Wave} / {Balance.Waves}");
+                    Card("Controls", "controls", -0.31f, "CONTROLS", "HOW TO PLAY", () => Show(Screen.Controls));
+                    Card("Resume", "launch", 0f, "RESUME", $"WAVE : {sim.Wave}", Close);
+                    Card("Settings", "settings", 0.31f, "SETTINGS", "COMFORT + SOUND", () => Show(Screen.Settings));
+                    Bar("Restart", -0.23f, 0.43f, "RESTART RUN", () => Reload(true));
+                    Bar("Main menu", 0.23f, 0.43f, "MAIN MENU", () => Reload(false));
                     break;
                 case Screen.Settings:
-                    Frame(new Vector2(0.72f, 0.8f), "SETTINGS", "COMFORT AND SOUND", Ui.Cyan, 0.055f);
-                    Setting("turn", Icon.Spin, 0.12f, "Turning: " + (player.smoothTurn ? "smooth" : "snap 30°"), "smoothTurn", 2);
-                    Setting("vignette", Icon.Armour, 0.03f, "Vignette: " + (PlayerPrefs.GetInt("vignetteOff") == 0 ? "on" : "off"), "vignetteOff", 2);
-                    Setting("volume", Icon.Wave, -0.06f, "Volume: " + (4 - PlayerPrefs.GetInt("quiet")) * 25 + "%", "quiet", 5);
-                    Setting("fps", Icon.Overdrive, -0.15f, "Frame rate readout: " + (PlayerPrefs.GetInt("fps") == 1 ? "on" : "off"), "fps", 2);
-                    Add("Back", Icon.Back, -0.28f, Back);
+                    Header("SETTINGS", "COMFORT / SOUND");
+                    Picture("settings", "COMFORT", "AND SOUND");
+                    Setting("turn", 0, "TURNING", player.smoothTurn ? "SMOOTH" : "SNAP 30°", "smoothTurn", 2);
+                    Setting("vignette", 1, "VIGNETTE", PlayerPrefs.GetInt("vignetteOff") == 0 ? "ON" : "OFF", "vignetteOff", 2);
+                    Setting("volume", 2, "VOLUME", (4 - PlayerPrefs.GetInt("quiet")) * 25 + "%", "quiet", 5);
+                    Setting("fps", 3, "FRAME RATE", PlayerPrefs.GetInt("fps") == 1 ? "SHOWN" : "HIDDEN", "fps", 2);
+                    BackArrow();
                     break;
                 case Screen.Controls:
-                    Frame(new Vector2(0.92f, 0.84f), "CONTROLS", null, Ui.Cyan, 0.055f);
-                    var list = Draw.Label(root, 0.033f, Ui.White, overlay: true, align: TextAlignmentOptions.TopLeft, width: 0.84f);
-                    list.transform.localPosition = new Vector3(0f, 0.25f, -0.005f);
-                    list.text = "<color=#00E5FF>Grip</color>  push off walls and rings, grab cells and leeches\n" +
-                                "<color=#00E5FF>Trigger</color>  palm blaster; on a damaged turret, repair\n" +
-                                "<color=#00E5FF>X / A</color>  wrist thruster\n" +
-                                "<color=#00E5FF>Y / B</color>  boost where you look\n" +
-                                "<color=#00E5FF>Both sticks click</color>  brake\n" +
-                                "<color=#00E5FF>Right stick</color>  turn\n" +
-                                "<color=#00E5FF>Left stick up</color>  build palette; grab a pod and throw it\n" +
-                                "<color=#00E5FF>Throw a cell</color>  overdrive a turret or mend the core\n" +
-                                "<color=#00E5FF>Menu button</color>  pause (or hold left stick down)";
-                    Add("Back", Icon.Back, -0.32f, Back);
+                    Header("CONTROLS", "HOW TO PLAY");
+                    Picture("controls", "HANDS", "ZERO GRAVITY");
+                    string[,] binds =
+                    {
+                        { "GRIP", "push off, grab cells, leeches" }, { "TRIGGER", "blaster; repair a turret" },
+                        { "X / A", "wrist thruster" }, { "Y / B", "boost where you look" }, { "BOTH STICKS", "click to brake" },
+                        { "RIGHT STICK", "turn" }, { "LEFT STICK UP", "palette: grab and throw" },
+                        { "THROW A CELL", "overdrive or mend core" }, { "MENU", "pause (or stick down)" },
+                    };
+                    for (int i = 0; i < binds.GetLength(0); i++)
+                    {
+                        float y = 0.207f - i * 0.0448f;
+                        Ui.Box(root, 0.156f, y, 0.588f, 0.038f, 0f, Ui.Row, 5);
+                        Ui.Text(root, binds[i, 0], 0.022f, -0.126f, y, Ui.TealBright, TextAlignmentOptions.Left);
+                        Ui.Text(root, binds[i, 1], 0.022f, 0.44f, y, Color.white, TextAlignmentOptions.Right);
+                    }
+                    BackArrow();
                     break;
                 case Screen.Results:
                     bool won = sim.Phase == Phase.Won;
-                    Frame(new Vector2(0.74f, 0.74f), won ? "CORE SECURED" : "CORE LOST", $"WAVE {sim.Wave} OF {Balance.Waves}",
-                          won ? Ui.Cyan : Ui.Crimson, 0.06f);
-                    Ui.Draw(root, won ? Icon.Core : Icon.Warning, 0.13f, won ? Ui.Cyan : Ui.Crimson, new Vector3(0f, 0.08f, -0.004f));
-                    var stats = Draw.Label(root, 0.032f, Ui.White, overlay: true);
-                    stats.transform.localPosition = new Vector3(0f, -0.04f, -0.005f);
-                    stats.text = $"Turrets standing {sim.Turrets.Count}   Flux {sim.Flux}";
-                    Add("Retry", Icon.Retry, -0.14f, () => Reload(true));
-                    Add("Main menu", Icon.Back, -0.23f, () => Reload(false));
+                    Header(won ? "CORE SECURED" : "CORE LOST", "RUN REVIEW");
+                    Picture("launch", won ? "VICTORY" : "DEFEAT", $"WAVE : {sim.Wave}");
+                    Stat(0, "WAVE REACHED", $"{sim.Wave} / {Balance.Waves}");
+                    Stat(1, "TURRETS STANDING", sim.Turrets.Count.ToString());
+                    Stat(2, "FLUX BANKED", sim.Flux.ToString());
+                    Stat(3, "REACTOR", Mathf.RoundToInt(100f * sim.Reactor / sim.ReactorMax) + "%");
+                    Bar("Retry", -0.23f, 0.43f, "RETRY", () => Reload(true));
+                    Bar("Main menu", 0.23f, 0.43f, "MAIN MENU", () => Reload(false));
                     break;
             }
         }
 
-        // Measured from the Echo VR "Choose Experience" screen: one reference pixel is 1.27 mm.
-        static readonly Color Backdrop = new Color32(148, 165, 181, 255), Ink = new Color32(46, 46, 49, 255),
-            Teal = new Color32(42, 150, 156, 255), Shell = new Color32(52, 64, 78, 255), Red = new Color32(150, 40, 44, 255);
+        // Positions are measured from the Echo VR screens: one reference pixel is 1.27 mm.
+        void Header(string title, string crumb) => Ui.Header(root, title, crumb, -0.42f, 0.45f, 0.275f);
 
-        void Title()
+        Button Make(string id, Vector2 size, Vector3 at, Action press)
         {
-            // Terminal housing around a pale screen, after the Echo lobby touchscreens.
-            Box(0f, 0f, 1.18f, 0.83f, 0.07f, Shell, -3);
-            Box(0f, 0.397f, 0.9f, 0.012f, 0.005f, Red, -2);
-            Box(0f, -0.008f, 1.1f, 0.74f, 0.045f, Backdrop, -2);
+            var button = new Button { Id = id, Size = size, Press = press, Root = Ui.Node(id, root, at) };
+            buttons.Add(button);
+            return button;
+        }
 
-            // Slanted header tab between teal slashes, then thin rules above and below the cards.
-            Tab(-0.42f, -0.02f, 0.252f, 0.298f, Ink);
-            Tab(-0.455f, -0.43f, 0.276f, 0.298f, Teal);
-            Tab(-0.012f, 0.008f, 0.252f, 0.298f, Teal);
-            Tab(0.018f, 0.038f, 0.252f, 0.298f, Teal);
-            Box(0f, 0.248f, 0.9f, 0.005f, 0f, Ink, -1);
-            Box(0f, -0.19f, 0.9f, 0.005f, 0f, Ink, -1);
-            Text("COREZERO", 0.045f, -0.368f, 0.275f, Color.white, TextAlignmentOptions.Left);
-
-            Card("Controls", "controls", -0.31f, "CONTROLS", "HOW TO PLAY", () => Show(Screen.Controls));
-            Card("Launch", "launch", 0f, "LAUNCH", "WAVES : " + Balance.Waves, Close);
-            Card("Settings", "settings", 0.31f, "SETTINGS", "COMFORT + SOUND", () => Show(Screen.Settings));
-
-            var size = new Vector2(0.46f, 0.052f);
-            var quit = new Button { Id = "Quit", Size = size, Cut = 0.008f, Press = Application.Quit, Root = Ui.Node("Quit", root, new Vector3(0f, -0.275f, -0.006f)) };
-            quit.Panel = Ui.Card(quit.Root, size, null, ((Color)new Color32(86, 96, 112, 255)).linear, quit.Cut);
-            Text("QUIT TO DESKTOP", 0.03f, 0f, 0f, Color.white, parent: quit.Root);
-            buttons.Add(quit);
+        void Surface(Button button, string art, Color tint, float cut)
+        {
+            button.Cut = cut;
+            button.Panel = Ui.Card(button.Root, button.Size, art, tint, cut).GetComponent<MeshFilter>().sharedMesh;
         }
 
         void Card(string id, string art, float x, string title, string note, Action press)
         {
-            var size = new Vector2(0.282f, 0.398f);
-            var card = new Button { Id = id, Size = size, Cut = 0.026f, Press = press, Root = Ui.Node(id, root, new Vector3(x, 0.027f, -0.006f)) };
-            card.Panel = Ui.Card(card.Root, size, art, Color.white, card.Cut);
-            Text(title, 0.042f, 0f, -0.131f, Color.white, parent: card.Root);
-            Text(note, 0.025f, 0f, -0.167f, new Color(0.72f, 0.74f, 0.82f), parent: card.Root);
-            buttons.Add(card);
+            var card = Make(id, new Vector2(0.282f, 0.398f), new Vector3(x, 0.027f, -0.006f), press);
+            Surface(card, art, Color.white, 0.026f);
+            Ui.Text(card.Root, title, 0.042f, 0f, -0.131f, Color.white);
+            Ui.Text(card.Root, note, 0.024f, 0f, -0.167f, Ui.Note);
         }
 
-        void Text(string text, float height, float x, float y, Color colour, TextAlignmentOptions align = TextAlignmentOptions.Center, Transform parent = null)
+        /// <summary>The same card, as a picture beside the rows.</summary>
+        void Picture(string art, string title, string note)
         {
-            var label = Draw.Label(parent != null ? parent : root, height, colour, overlay: true, align: align, width: 0.4f);
-            if (align == TextAlignmentOptions.Left) x += 0.2f;
-            label.transform.localPosition = new Vector3(x, y, -0.004f);
-            label.characterSpacing = 6f;
-            label.text = text;
+            var node = Ui.Node("picture", root, new Vector3(-0.309f, 0.027f, -0.006f));
+            Ui.Card(node, new Vector2(0.282f, 0.398f), art, Color.white, 0.026f);
+            Ui.Text(node, title, 0.042f, 0f, -0.131f, Color.white);
+            Ui.Text(node, note, 0.024f, 0f, -0.167f, Ui.Note);
         }
 
-        void Tab(float left, float right, float bottom, float top, Color colour)
+        void Bar(string id, float x, float width, string text, Action press)
         {
-            float lean = top - bottom;
-            Ui.Poly(root, colour, -1, new Vector2(left, bottom), new Vector2(left + lean, top), new Vector2(right + lean, top), new Vector2(right, bottom));
+            var bar = Make(id, new Vector2(width, 0.052f), new Vector3(x, -0.275f, -0.006f), press);
+            Surface(bar, "bar", Ui.Bar_.linear, 0.008f);
+            Ui.Text(bar.Root, text, 0.03f, 0f, 0f, Color.white);
         }
 
-        /// <summary>A rectangle with the top-left and bottom-right corners clipped.</summary>
-        void Box(float x, float y, float w, float h, float cut, Color colour, int order)
+        static float RowY(int row) => 0.199f - row * 0.07f;
+
+        void Stat(int row, string name, string value)
         {
-            float l = x - w / 2f, r = x + w / 2f, b = y - h / 2f, t = y + h / 2f;
-            Ui.Poly(root, colour, order, new Vector2(l, b), new Vector2(l, t - cut), new Vector2(l + cut, t),
-                    new Vector2(r, t), new Vector2(r, b + cut), new Vector2(r - cut, b));
+            Ui.Box(root, 0.156f, RowY(row), 0.588f, 0.054f, 0f, Ui.Row, 5);
+            Ui.Text(root, name, 0.026f, -0.12f, RowY(row), Color.white, TextAlignmentOptions.Left);
+            Ui.Text(root, value, 0.026f, 0.33f, RowY(row), Color.white);
         }
 
-        void Frame(Vector2 size, string title, string subtitle, Color accent, float titleSize)
+        /// <summary>Black row, "name ◀ value ▶". The row and the right arrow step forward, the left arrow back.</summary>
+        void Setting(string id, int row, string name, string value, string key, int choices)
         {
-            Ui.Panel(root, size, accent, 0.06f);
-            float top = size.y / 2f;
-            var head = Draw.Label(root, titleSize, Ui.White, title: true, overlay: true);
-            head.transform.localPosition = new Vector3(0f, top - 0.09f, -0.005f);
-            head.characterSpacing = 8f;
-            head.text = title;
-            Ui.Bar(root, new Vector2(size.x * 0.7f, 0.003f), accent, new Vector3(-size.x * 0.35f, top - 0.15f, -0.004f), 1);
-            if (subtitle == null) return;
-            var sub = Draw.Label(root, 0.028f, accent, overlay: true);
-            sub.transform.localPosition = new Vector3(0f, top - 0.185f, -0.005f);
-            sub.characterSpacing = 20f;
-            sub.text = subtitle;
-        }
-
-        void Add(string id, Icon icon, float y, Action press, string text = null)
-        {
-            var size = new Vector2(0.48f, 0.072f);
-            var button = new Button { Id = id, Size = size, Press = press, Root = Ui.Node(id, root, new Vector3(0f, y, -0.006f)) };
-            button.Panel = Ui.Panel(button.Root, size, Ui.Cyan, Cut, 1);
-            Ui.Draw(button.Root, icon, 0.042f, Ui.Cyan, new Vector3(-size.x / 2f + 0.048f, 0f, -0.002f));
-            var label = Draw.Label(button.Root, 0.036f, Ui.White, overlay: true);
-            label.transform.localPosition = new Vector3(0.022f, 0f, -0.003f);
-            label.text = text ?? id.ToUpperInvariant();
-            buttons.Add(button);
-        }
-
-        void Setting(string id, Icon icon, float y, string text, string key, int choices) =>
-            Add(id, icon, y, () =>
+            Action Turn(int by) => () =>
             {
-                PlayerPrefs.SetInt(key, (PlayerPrefs.GetInt(key) + 1) % choices);
+                PlayerPrefs.SetInt(key, (PlayerPrefs.GetInt(key) + by + choices) % choices);
                 PlayerPrefs.Save();
                 ApplySettings();
                 Build();
-            }, text);
+            };
+            var line = Make(id, new Vector2(0.588f, 0.054f), new Vector3(0.156f, RowY(row), -0.006f), Turn(1));
+            Surface(line, "row", Ui.Row.linear, 0f);
+            Ui.Text(line.Root, name, 0.026f, -0.276f, 0f, Color.white, TextAlignmentOptions.Left);
+            Ui.Text(line.Root, value, 0.026f, 0.174f, 0f, Color.white);
+            // Volume is stored as steps of quietness, so its arrows run the other way.
+            int direction = key == "quiet" ? -1 : 1;
+            Arrow(id + "<", 0.156f + 0.082f, RowY(row), -1f, 0.024f, Ui.Note, Turn(-direction));
+            Arrow(id + ">", 0.156f + 0.266f, RowY(row), 1f, 0.024f, Ui.Note, Turn(direction));
+        }
+
+        void Arrow(string id, float x, float y, float facing, float height, Color colour, Action press)
+        {
+            var arrow = Make(id, new Vector2(height * 1.6f, height * 1.8f), new Vector3(x, y, -0.007f), press);
+            float w = height * 0.4f * facing;
+            Ui.Poly(arrow.Root, colour, 7, new Vector2(w, 0f), new Vector2(-w, height / 2f), new Vector2(-w, -height / 2f));
+        }
+
+        /// <summary>The tall triangle left of the card goes back, as on the Echo screens.</summary>
+        void BackArrow() => Arrow("Back", -0.502f, 0.027f, -1f, 0.11f, Ui.Ink, Back);
 
         void ApplySettings()
         {

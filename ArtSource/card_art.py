@@ -144,11 +144,44 @@ def settings():
     lamp("SUN", (10, -4, 2), AMBER, 2.0)
 
 
-for fn in (launch, controls, settings):
-    if names and fn.__name__ not in names:
+GREEN, VIOLET, RED = (0.15, 1.0, 0.55), (0.45, 0.15, 1.0), (1.0, 0.06, 0.05)
+
+
+def portrait(model, key, rim, backdrop, view=(0.55, -1.0, -0.22), tilt=(8, -10, 30), scale=1.0):
+    """One model filling the upper part of the card (the label sits below), framed from its bounds."""
+    bg.inputs[0].default_value = (*(c * 0.06 for c in backdrop), 1)
+    place("ArenaShell", (0, 0, 0))
+    before = len(made)
+    place(model, (0, -12, 0), tilt, scale)
+    bpy.context.view_layer.update()
+    points = [o.matrix_world @ Vector(c) for o in made[before:] if o.type == "MESH" for c in o.bound_box]
+    low, high = Vector(map(min, *points)), Vector(map(max, *points))
+    middle, size = (low + high) / 2, (high - low).length
+    at = middle + Vector(view).normalized() * size * 1.65
+    camera(at, middle - Vector((0, 0, size * 0.14)), 70, focus=middle, stop=0.9)
+    wall(backdrop, (0.1, 0.2, 0.5), 45000)
+    reach = size * size
+    for kind, offset, color, energy in (("AREA", (-1.0, -0.5, 0.7), key, 60), ("AREA", (1.0, 0.3, 0.2), rim, 110), ("AREA", (0.2, -1.0, -0.6), BLUE, 20)):
+        lamp(kind, middle + Vector(offset) * size, color, energy * reach, middle, size * 0.6)
+
+
+CARDS = {"launch": launch, "controls": controls, "settings": settings}
+for name, args in {
+    # turrets, then the eight mods in enum order
+    "repeater": ("Repeater", CYAN, AMBER, BLUE), "arcpylon": ("ArcPylon", VIOLET, CYAN, VIOLET), "raillance": ("RailLance", CYAN, AMBER, BLUE),
+    "aegis": ("Aegis", CYAN, BLUE, (0.05, 0.5, 0.6)), "siphon": ("Siphon", GREEN, CYAN, (0.05, 0.4, 0.3)),
+    "mod0": ("EnergyCell", CYAN, VIOLET, VIOLET), "mod1": ("Repeater", AMBER, PINK, (0.6, 0.1, 0.3)),
+    "mod2": ("GloveRight", PINK, CYAN, (0.5, 0.1, 0.6), (0.55, -1.0, 0.5), (-20, 20, 70)), "mod3": ("Reactor", CYAN, BLUE, BLUE, (0.55, -1.0, -0.22), (8, -10, 30), 0.35),
+    "mod4": ("RailLance", RED, AMBER, (0.5, 0.1, 0.1), (0.3, -1.0, 0.4), (10, -20, 80)), "mod5": ("Swarmer", AMBER, CYAN, (0.5, 0.25, 0.05), (0.3, -1.0, 0.6)),
+    "mod6": ("SeedPod", GREEN, PINK, (0.1, 0.3, 0.5)), "mod7": ("EnergyCell", AMBER, RED, (0.6, 0.2, 0.05)),
+}.items():
+    CARDS[name] = lambda args=args: portrait(*args)
+
+for name, fn in CARDS.items():
+    if names and name not in names:
         continue
     fn()
-    scene.render.filepath = f"{ROOT}/Logs/cards/{fn.__name__}.png"
+    scene.render.filepath = f"{ROOT}/Assets/CoreZero/Resources/UI/Cards/{name}.png"
     bpy.ops.render.render(write_still=True)
     for o in made:
         bpy.data.objects.remove(o)

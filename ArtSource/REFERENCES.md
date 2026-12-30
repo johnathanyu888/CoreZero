@@ -56,7 +56,7 @@ Traits only; no reference art is copied. Images were viewed in a web image searc
 | Panel frame, buttons | "sci-fi game menu UI chamfered panels", "Sci-fi Game Ui buttons and frames" (Freepik sheet) | Two opposite corners cut at 45°, dark translucent body, bright thin border, soft outer glow, short accent bar, header rule |
 | Title, pause, settings | same searches | Centred vertical button stack, icon left of label, big spaced-capital title |
 | Icons | "sci-fi line icon set ... game icons" | Flat single-colour geometry inside a hexagon badge |
-| Fonts | Orbitron (titles) and Rajdhani SemiBold (body), Google Fonts, OFL; licences beside the files | |
+| Fonts | Share Tech Mono, Google Fonts, OFL (the Echo screens use a mono face); licence beside the file | |
 | Menu motion | hologram panels in the searches above | Unfold from a horizontal line with a small overshoot, staggered buttons, hover grows and brightens |
 | Arena lighting | "Echo Arena VR gameplay screenshot arena lighting" | Warm orange half against cool blue half, neon trim, coloured bounce, soft haze round bright sources |
 
@@ -66,3 +66,7 @@ Echo VR menus by DC Coffey, https://www.dccoffey.com/work/echo-vr-02 ("Choose Ex
 thin rules, three tall art cards with two clipped corners and a pale border, blue glow on the pointed card, dark fade behind the label, flat bar below.
 Terminal housing after the lobby touchscreen: https://roadtovr.com/designing-lone-echo-echo-arena-virtual-touchscreen-interfaces-robert-duncan/3/
 Card pictures are rendered from our own models (card_art.py). No Echo art, logos or names are used.
+
+Other screens, same two sources: "Review settings" (art card, black rows with arrows, tall back triangle) for Settings, Controls and Results;
+"Choose experience" for Pause; "Select game mode" for upgrades; the row of small picture tiles for the build palette;
+the terminal's screen (title over underlined numbers) for the wrist panel; the floating "Matchmaking terminal" strip for the wave banner.
