@@ -14,7 +14,8 @@ PALETTE = {
     "Rubber": ((0.035, 0.038, 0.042), 0.0, 0.85, 0), "Copper": ((0.55, 0.18, 0.05), 0.9, 0.35, 0),
     "Gold": ((0.70, 0.42, 0.06), 1.0, 0.3, 0), "Hazard": ((0.75, 0.22, 0.0), 0.2, 0.5, 0),
     "Cyan": ((0.0, 0.78, 1.0), 0, 0.4, 3), "Orange": ((1.0, 0.20, 0.0), 0, 0.4, 3),
-    "Red": ((1.0, 0.02, 0.07), 0, 0.4, 3), "Violet": ((0.25, 0.08, 1.0), 0, 0.4, 3),
+    "Red": ((1.0, 0.02, 0.07), 0, 0.4, 3), "Plate": ((0.07, 0.07, 0.078), 0.2, 0.62, 0),
+    "Paint": ((0.24, 0.24, 0.26), 0.0, 0.8, 0), "Lamp": ((1.0, 0.82, 0.66), 0, 0.4, 3), "Ember": ((0.5, 0.09, 0.02), 0, 0.5, 1), "Frost": ((0.02, 0.22, 0.5), 0, 0.5, 1), "Violet": ((0.25, 0.08, 1.0), 0, 0.4, 3),
 }
 MAT_INDEX = {name: i for i, name in enumerate(PALETTE)}
 
@@ -137,63 +138,141 @@ class Part:
 
 # Blender convention here: +Z is up, -Y is forward (becomes Unity +Z).
 
+def basis(at, up):
+    """Frame lying on the shell at `at`: X right, Y up (towards `up`), Z into the arena."""
+    n = -at.normalized()
+    y = (up - n * up.dot(n)).normalized()
+    x = y.cross(n)
+    return Matrix((x, y, n)).transposed().to_4x4(), x, y, n
+
+
+def numeral(part, text, at, up, height, mat):
+    """Squared painted numbers, as on the Echo Arena walls: seven-segment strokes."""
+    segments = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd"}
+    frame, x, y, n = basis(at, up)
+    w, h, t = height * 0.55, height, height * 0.13
+    shapes = {"a": (0, h / 2, w, t), "g": (0, 0, w, t), "d": (0, -h / 2, w, t), "f": (-w / 2, h / 4, t, h / 2),
+              "b": (w / 2, h / 4, t, h / 2), "e": (-w / 2, -h / 4, t, h / 2), "c": (w / 2, -h / 4, t, h / 2)}
+    for i, char in enumerate(text):
+        offset = (i - (len(text) - 1) / 2) * w * 1.7
+        for key in segments[char]:
+            sx, sy, sw, sh = shapes[key]
+            part.box((sw, sh, 0.05), matrix=Matrix.Translation(at + x * (offset + sx) + y * sy) @ frame, mat=mat, bevel=0)
+
+
+# Layout copied from Echo Arena screenshots (see REFERENCES.md). The pole axis is Y: +Y is the warm end.
 def arena_shell(scene, mats):
     random.seed(4)
     ico = bmesh.new()
-    bmesh.ops.create_icosphere(ico, subdivisions=4, radius=28.25)
-    octants = {}
-    lights = set()
-    for face in ico.faces:
-        verts = [v.co.copy() for v in face.verts]
-        c = sum(verts, Vector()) / 3
-        key = (c.x > 0, c.y > 0, c.z > 0)
+    bmesh.ops.create_icosphere(ico, subdivisions=3, radius=1.0)
+    ico.faces.ensure_lookup_table()
+    reach = 28.2 / min(f.calc_center_median().length for f in ico.faces)  # plate centres just outside the collision sphere
+    bmesh.ops.scale(ico, vec=(reach, reach, reach), verts=ico.verts)
+    octants, done = {}, set()
+    seams = Part()
+    for face in ico.faces:  # huge plates: most are two triangles with no join between them
+        if face in done:
+            continue
+        group = [face]
+        free = [f for e in face.edges for f in e.link_faces if f != face and f not in done]
+        if free and random.random() < 0.75:
+            group.append(random.choice(free))
+        done.update(group)
+        centre = sum((f.calc_center_median() for f in group), Vector()) / len(group)
+        key = (centre.x > 0, centre.y > 0, centre.z > 0)
         part = octants.setdefault(key, Part())
-        inward = -c.normalized()
-        depth = random.choice((0.0, 0.0, 0.18, 0.34))  # relief between neighbouring panels
-        outer = [c + (v - c) * 0.95 for v in verts]
-        inner = [c + (v - c) * 0.86 + inward * (0.25 + depth) for v in verts]
-        t = bmesh.new()
-        a = [t.verts.new(p) for p in outer]
-        b = [t.verts.new(p) for p in inner]
-        t.faces.new(b)
-        t.faces.new(a)
-        for i in range(3):
-            t.faces.new((a[i], a[(i + 1) % 3], b[(i + 1) % 3], b[i]))
-        part._add(t, Matrix.Identity(4), random.choice(("Dark", "Slate", "Slate")))
-        roll = random.random()
-        if roll < 0.09:  # glowing triangular frame, team-coloured by hemisphere
-            frame = [c + (v - c) * 0.62 + inward * (0.34 + depth) for v in verts]
-            part.path(frame + frame[:1], 0.045, "Orange" if c.y > 0 else "Cyan", seg=5)
-        for v in verts:
-            k = tuple(round(x, 2) for x in v)
-            if k not in lights and random.random() < 0.035:
-                lights.add(k)
-                part.sphere(0.11, v * 0.985, "Orange", sub=1)
+        inward = -centre.normalized()
+        depth = random.choice((0.0, 0.0, 0.14, 0.28))
+        mat = random.choice(("Plate", "Plate", "Plate", "Dark"))
+        for f in group:
+            verts = [v.co.copy() for v in f.verts]
+            outer = [centre + (v - centre) * 0.985 for v in verts]
+            inner = [p + inward * depth for p in outer]
+            t = bmesh.new()
+            a = [t.verts.new(p) for p in outer]
+            b = [t.verts.new(p) for p in inner]
+            t.faces.new(b)
+            for i in range(3):
+                t.faces.new((a[i], a[(i + 1) % 3], b[(i + 1) % 3], b[i]))
+            part._add(t, Matrix.Identity(4), mat)
+    for edge in ico.edges:  # short light strips running part-way along a few joins
+        if random.random() < 0.13:
+            a, b = (v.co * 0.985 for v in edge.verts)
+            start = random.uniform(0.0, 0.35)
+            end = start + random.uniform(0.3, 0.62)
+            seams.rod(a.lerp(b, start), a.lerp(b, end), 0.045, "Orange" if a.y > 0 else "Cyan", 5)
     ico.free()
-    # floating outline triangles and squares
-    deco = Part()
-    for i in range(22):
+
+    pole = Vector((0, 1, 0))
+    for y in (-19.0, -9.0, 9.0, 19.0):  # broad dark bands with the distance to the end painted on them
+        radius = math.sqrt(27.7 ** 2 - y * y)
+        n = 56
+        for i in range(n):
+            a = TAU * (i + 0.5) / n
+            at = Vector((math.cos(a) * radius, y, math.sin(a) * radius))
+            frame = basis(at, pole)[0]
+            seams.box((TAU * radius / n * 1.02, 2.6, 0.12), matrix=Matrix.Translation(at) @ frame, mat="Dark", bevel=0)
+        for degrees in (-28, 28, 152, 208):  # on the side walls, upright, as painted there
+            a = math.radians(degrees)
+            at = Vector((math.cos(a) * radius, y, math.sin(a) * radius))
+            numeral(seams, "10" if abs(y) > 15 else "20", at - at.normalized() * 0.1, Vector((0, 0, 1)), 1.8, "Paint")
+
+    for i in range(80):  # round white lamps
         d = Vector((random.gauss(0, 1), random.gauss(0, 1), random.gauss(0, 1))).normalized()
-        at = d * random.uniform(24.5, 26.0)
-        sides = random.choice((3, 4))
-        size = random.uniform(0.8, 1.9)
-        u = d.orthogonal().normalized()
-        w = d.cross(u)
-        pts = [at + (u * math.cos(TAU * k / sides) + w * math.sin(TAU * k / sides)) * size for k in range(sides)]
-        deco.path(pts + pts[:1], 0.035, "Orange" if d.y > 0 else "Cyan", seg=5)
+        seams.sphere(0.13, d * random.uniform(25.5, 27.2), "Lamp", sub=2)
+
+    deco = Part()
+    for i in range(14):  # dark framed pyramids standing on the wall
+        d = Vector((random.gauss(0, 1), random.gauss(0, 0.6), random.gauss(0, 1))).normalized()
+        frame, x, y, n = basis(d * 27.6, pole)
+        size = random.uniform(1.6, 2.7)
+        base = [d * 27.6 + (x * math.cos(TAU * k / 3) + y * math.sin(TAU * k / 3)) * size for k in range(3)]
+        tip = d * 27.6 + n * size * 0.8
+        t = bmesh.new()
+        v = [t.verts.new(p) for p in base] + [t.verts.new(tip)]
+        for k in range(3):
+            t.faces.new((v[k], v[(k + 1) % 3], v[3]))
+        t.faces.new((v[2], v[1], v[0]))
+        bmesh.ops.recalc_face_normals(t, faces=t.faces)
+        deco._add(t, Matrix.Identity(4), "Plate")
+        for k in range(3):  # each face split into smaller triangles, as on the floating pyramids there
+            a, b = base[k], base[(k + 1) % 3]
+            mids = [(a + b) / 2, (b + tip) / 2, (tip + a) / 2]
+            deco.path(mids + mids[:1], 0.022, "Orange" if d.y > 0 else "Cyan", seg=4)
+        colour = "Orange" if d.y > 0 else "Cyan"
+        deco.path(base + base[:1], 0.04, colour, seg=5)
+        for k in range(3):
+            deco.rod(base[k], tip, 0.04, colour, 5)
+
+    for sign, colour, glow in ((1, "Orange", "Ember"), (-1, "Cyan", "Frost")):  # the ringed bay at each end
+        axis = (0, -sign, 0)
+        deco.cyl(6.4, 0.3, (0, sign * 27.7, 0), "Dark", axis, seg=48)
+        for r, thick in ((6.4, 0.11), (4.6, 0.05), (3.3, 0.12)):
+            deco.torus(r, thick, (0, sign * 27.15, 0), colour, axis, seg=64, sides=6)
+        deco.cyl(2.7, 0.2, (0, sign * 27.45, 0), glow, axis, seg=48)
+        for turn, r, mat in ((0, 2.4, "Dark"), (math.pi, 1.2, colour)):  # emblem: a triangle within a triangle
+            pts = [Vector((math.cos(turn + TAU * k / 3 + math.pi / 2) * r, sign * 27.25, math.sin(turn + TAU * k / 3 + math.pi / 2) * r)) for k in range(3)]
+            deco.path(pts + pts[:1], 0.13, mat, seg=5)
+        for k in range(8):
+            a = TAU * k / 8
+            out = Vector((math.cos(a), 0, math.sin(a)))
+            deco.rod(out * 3.8 + Vector((0, sign * 27.45, 0)), out * 6.0 + Vector((0, sign * 27.45, 0)), 0.14, "Slate", 6)
+
     back = Part()
     t = bmesh.new()
-    bmesh.ops.create_icosphere(t, subdivisions=4, radius=28.6)
+    bmesh.ops.create_icosphere(t, subdivisions=4, radius=29.6)
     bmesh.ops.reverse_faces(t, faces=t.faces)
     back._add(t, Matrix.Identity(4), "Dark")
     root = Part().object("ArenaShell", scene, mats)
     back.object("ShellBacking", scene, mats, root, recalc=False)
     for i, part in enumerate(octants.values()):
         part.object(f"ShellOctant{i}", scene, mats, root)
+    seams.object("ShellSeams", scene, mats, root)
     deco.object("ShellDecor", scene, mats, root)
 
 
 def ring(scene, mats, radius, name):
+    """Open truss, so it never walls off the view: two rails, zig-zag braces, short light strips."""
     p = Part()
     n = int(radius * 3)
     for i in range(n):
@@ -203,18 +282,16 @@ def ring(scene, mats, radius, name):
         length = 2 * radius * math.sin((b - a) / 2)
         frame = Matrix.Rotation(mid + math.pi / 2, 4, "Z")
         at = out * radius * math.cos((b - a) / 2)
-        p.box((length * 0.94, 0.16, 0.44), matrix=Matrix.Translation(at) @ frame, mat="Slate" if i % 2 else "Dark")
-        # diagonal brace on both faces
         t = Vector((-out.y, out.x, 0))
-        for side in (-0.12, 0.12):
-            s = out * side
-            p.rod(at + s - t * length * 0.45 + Vector((0, 0, -0.26)), at + s + t * length * 0.45 + Vector((0, 0, 0.26)), 0.028, "Alloy", 6)
+        lean = 1 if i % 2 else -1
+        p.rod(at - t * length * 0.5 + Vector((0, 0, -0.28 * lean)), at + t * length * 0.5 + Vector((0, 0, 0.28 * lean)), 0.03, "Slate", 6)
+        for z in (-0.31, 0.31):
+            p.box((length * 1.02, 0.11, 0.09), matrix=Matrix.Translation(at + Vector((0, 0, z))) @ frame, mat="Slate", bevel=0.02)
+            if i % 4 == 1:
+                p.box((length * 0.45, 0.02, 0.014), matrix=Matrix.Translation(at + out * 0.066 + Vector((0, 0, z))) @ frame, mat="Cyan", bevel=0)
+                p.box((length * 0.45, 0.02, 0.014), matrix=Matrix.Translation(at - out * 0.066 + Vector((0, 0, z))) @ frame, mat="Cyan", bevel=0)
         if i % 6 == 0:  # orange grip block
-            p.box((0.5, 0.34, 0.6), matrix=Matrix.Translation(at) @ frame, mat="Hazard", bevel=0.05)
-    for z in (-0.31, 0.31):
-        p.torus(radius, 0.055, (0, 0, z), "Alloy", seg=n * 2)
-    for z in (-0.37, 0.37):
-        p.torus(radius, 0.014, (0, 0, z), "Cyan", seg=n * 2, sides=5)
+            p.box((0.5, 0.3, 0.72), matrix=Matrix.Translation(at) @ frame, mat="Hazard", bevel=0.05)
     p.object(name, scene, mats)
 
 

@@ -142,6 +142,7 @@ namespace CoreZero
             wave.gameObject.SetActive(false);
 
             for (int i = 0; i < sim.Rings.Length; i++) ghosts.Add(Draw.Circle(transform, glow, sim.Rings[i].radius, 0.12f, new Color(1f, 0.55f, 0.05f, 0.5f), Quaternion.identity, 96));
+            foreach (var ghost in ghosts) ghost.enabled = false; // the view does not render while the title menu is up
             lastPhase = sim.Phase;
         }
 
@@ -221,8 +222,8 @@ namespace CoreZero
 
         void Halo(Color colour)
         {
-            haloParticle[0].startSize = 17f;
-            haloParticle[0].startColor = new Color(colour.r, colour.g, colour.b, 0.22f);
+            haloParticle[0].startSize = 10f;
+            haloParticle[0].startColor = new Color(colour.r, colour.g, colour.b, 0.14f);
             haloParticle[0].remainingLifetime = haloParticle[0].startLifetime = 100f;
             halo.SetParticles(haloParticle, 1);
         }

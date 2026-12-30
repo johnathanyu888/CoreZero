@@ -70,3 +70,10 @@ Card pictures are rendered from our own models (card_art.py). No Echo art, logos
 Other screens, same two sources: "Review settings" (art card, black rows with arrows, tall back triangle) for Settings, Controls and Results;
 "Choose experience" for Pause; "Select game mode" for upgrades; the row of small picture tiles for the build palette;
 the terminal's screen (title over underlined numbers) for the wrist panel; the floating "Matchmaking terminal" strip for the wave banner.
+
+## Arena surroundings: copied from one example
+
+Echo Arena screenshots in https://uploadvr.com/echo-arena-vr-review/ (hero: the orange-end shot, `echo-arena-image-2.jpg`; cool end: `echo-arena-image-1.jpg`).
+Huge flat plates, triangle lattice and dot print, short light strips, dark bands with painted distance numbers, round lamps,
+framed pyramids, a ringed bay at each end, each end flooded with one sampled colour (maroon `#4d1b22`, navy `#122542`).
+These replace the earlier "arena wall" traits above. No Echo art, logos or names are used.

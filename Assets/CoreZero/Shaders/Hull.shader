@@ -113,10 +113,36 @@ Shader "CoreZero/Hull"
                 }
                 colour *= lerp(0.3, 1.0, i.color.a);
 
+                // The wall itself is flooded with its end's colour, as sampled from the Echo Arena shots:
+                // maroon at the warm end, navy at the cool one, brighter round each bay.
+                float shell = smoothstep(24.5, 26.5, dist);
+                if (shell > 0.0)
+                {
+                    float3 flood = lerp(float3(1.15, 0.17, 0.2), float3(0.1, 0.34, 0.85), smoothstep(-9.0, 9.0, i.world.z));
+                    float3 toPole = i.world - float3(0.0, 0.0, i.world.z < 0.0 ? -28.0 : 28.0);
+                    float pool = exp(-dot(toPole, toPole) / 160.0);
+                    float3 wall = i.color.rgb * flood * (0.55 + 0.9 * Noise(i.world * 0.16)) * (1.0 + 2.6 * pool) * (0.85 + 0.3 * n.y);
+                    // Dot-grid engraving, only near enough that it cannot shimmer in the headset.
+                    float3 an = abs(n);
+                    float2 grid = (an.x > an.y && an.x > an.z ? i.world.zy : an.y > an.z ? i.world.xz : i.world.xy) / 0.42;
+                    float spot = length(frac(grid) - 0.5), soft = max(fwidth(spot), 0.02);
+                    wall *= 1.0 - 0.45 * (1.0 - smoothstep(0.24 - soft, 0.24 + soft, spot)) * saturate(1.6 - distance(_WorldSpaceCameraPos, i.world) / 12.0);
+                    // Triangle lattice pressed into the plates, and halftone dot patches like the printed panels there.
+                    float tri = min(min(abs(frac(grid.y * 0.135) - 0.5), abs(frac(dot(grid, float2(0.866, 0.5)) * 0.135) - 0.5)),
+                                    abs(frac(dot(grid, float2(-0.866, 0.5)) * 0.135) - 0.5));
+                    float thin = max(fwidth(tri), 0.004);
+                    wall *= 1.0 - 0.35 * (1.0 - smoothstep(0.008 - thin, 0.008 + thin, tri));
+                    float halftone = length(frac(grid * 0.42) - 0.5), blur = fwidth(grid.x * 0.42) + fwidth(grid.y * 0.42);
+                    float printed = smoothstep(0.52, 0.62, Noise(i.world * 0.11 + 7.0)) * saturate(1.0 - blur * 3.0);
+                    wall *= 1.0 + 0.5 * printed * (1.0 - smoothstep(0.2 - blur, 0.2 + blur, halftone));
+                    wall *= lerp(0.45, 1.0, i.color.a);
+                    colour = lerp(colour, wall, shell);
+                }
+
                 // Cheap radial scatter: looking past the core picks up a faint haze of its colour.
                 float along = max(dot(-_WorldSpaceCameraPos, -v), 0.0);
                 float miss = length(_WorldSpaceCameraPos - v * min(along, distance(_WorldSpaceCameraPos, i.world)));
-                colour += _CoreColor.rgb * 0.05 * saturate(1.0 - miss / 12.0);
+                colour += _CoreColor.rgb * 0.015 * (1.0 - shell) * saturate(1.0 - miss / 12.0);
                 return half4(colour + lerp(i.emission.rgb, _CoreColor.rgb * 2.2, i.emission.a), 1);
             }
             ENDHLSL
