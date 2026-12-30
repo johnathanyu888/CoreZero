@@ -40,6 +40,31 @@ namespace CoreZero
             return renderer;
         }
 
+        static readonly Dictionary<string, Material> cards = new Dictionary<string, Material>();
+
+        /// <summary>A picture card from Resources/UI/Cards, or a plain bar tinted by colour when art is null.</summary>
+        public static Mesh Card(Transform parent, Vector2 size, string art, Color tint, float cut, int order = 1)
+        {
+            string key = art ?? "";
+            if (!cards.TryGetValue(key, out var material) || material == null)
+            {
+                cards[key] = material = new Material(Resources.Load<Material>("UI/Card"));
+                if (art != null) material.mainTexture = Resources.Load<Texture2D>("UI/Cards/" + art);
+                else material.SetFloat("_Fade", 0f);
+            }
+            var mesh = Panel(parent, size, tint, cut, order);
+            parent.GetChild(parent.childCount - 1).GetComponent<MeshRenderer>().sharedMaterial = material;
+            return mesh;
+        }
+
+        /// <summary>A flat convex shape; colours are given as they should appear on screen.</summary>
+        public static void Poly(Transform parent, Color colour, int order, params Vector2[] points)
+        {
+            var shape = new Shape();
+            for (int i = 2; i < points.Length; i++) shape.Triangle(points[0], points[i - 1], points[i]);
+            Renderer(Node("poly", parent), shape.Build(colour.linear), order);
+        }
+
         /// <summary>A chamfered panel, size in metres.</summary>
         public static Mesh Panel(Transform parent, Vector2 size, Color accent, float cut = 0.03f, int order = 0, Vector3 at = default)
         {

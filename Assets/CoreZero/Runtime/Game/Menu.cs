@@ -19,6 +19,7 @@ namespace CoreZero
             public Transform Root;
             public Mesh Panel;
             public Vector2 Size;
+            public float Cut = Menu.Cut;
             public Action Press;
             public float Hover;
         }
@@ -113,7 +114,7 @@ namespace CoreZero
                 if (b.Hover > 0f) hover = b.Hover = Mathf.Max(0f, b.Hover - dt * 5f);
                 float grown = Ui.Back((age - 0.12f - k * 0.06f) * 5f);
                 b.Root.localScale = Vector3.one * (grown * (1f + 0.05f * hover));
-                Ui.Highlight(b.Panel, b.Size, Cut, hover);
+                Ui.Highlight(b.Panel, b.Size, b.Cut, hover);
             }
             Point(0, left);
             Point(1, right);
@@ -204,11 +205,7 @@ namespace CoreZero
             switch (Current)
             {
                 case Screen.Title:
-                    Frame(new Vector2(0.78f, 0.8f), "COREZERO", "HOLD THE REACTOR", Ui.Cyan, 0.085f);
-                    Add("Launch", Icon.Play, 0.11f, Close);
-                    Add("Settings", Icon.Gear, 0.02f, () => Show(Screen.Settings));
-                    Add("Controls", Icon.Help, -0.07f, () => Show(Screen.Controls));
-                    Add("Quit", Icon.Quit, -0.16f, Application.Quit);
+                    Title();
                     break;
                 case Screen.Pause:
                     Frame(new Vector2(0.68f, 0.82f), "PAUSED", $"WAVE {sim.Wave} OF {Balance.Waves}", Ui.Cyan, 0.06f);
@@ -253,6 +250,70 @@ namespace CoreZero
                     Add("Main menu", Icon.Back, -0.23f, () => Reload(false));
                     break;
             }
+        }
+
+        // Measured from the Echo VR "Choose Experience" screen: one reference pixel is 1.27 mm.
+        static readonly Color Backdrop = new Color32(148, 165, 181, 255), Ink = new Color32(46, 46, 49, 255),
+            Teal = new Color32(42, 150, 156, 255), Shell = new Color32(52, 64, 78, 255), Red = new Color32(150, 40, 44, 255);
+
+        void Title()
+        {
+            // Terminal housing around a pale screen, after the Echo lobby touchscreens.
+            Box(0f, 0f, 1.18f, 0.83f, 0.07f, Shell, -3);
+            Box(0f, 0.397f, 0.9f, 0.012f, 0.005f, Red, -2);
+            Box(0f, -0.008f, 1.1f, 0.74f, 0.045f, Backdrop, -2);
+
+            // Slanted header tab between teal slashes, then thin rules above and below the cards.
+            Tab(-0.42f, -0.02f, 0.252f, 0.298f, Ink);
+            Tab(-0.455f, -0.43f, 0.276f, 0.298f, Teal);
+            Tab(-0.012f, 0.008f, 0.252f, 0.298f, Teal);
+            Tab(0.018f, 0.038f, 0.252f, 0.298f, Teal);
+            Box(0f, 0.248f, 0.9f, 0.005f, 0f, Ink, -1);
+            Box(0f, -0.19f, 0.9f, 0.005f, 0f, Ink, -1);
+            Text("COREZERO", 0.045f, -0.368f, 0.275f, Color.white, TextAlignmentOptions.Left);
+
+            Card("Controls", "controls", -0.31f, "CONTROLS", "HOW TO PLAY", () => Show(Screen.Controls));
+            Card("Launch", "launch", 0f, "LAUNCH", "WAVES : " + Balance.Waves, Close);
+            Card("Settings", "settings", 0.31f, "SETTINGS", "COMFORT + SOUND", () => Show(Screen.Settings));
+
+            var size = new Vector2(0.46f, 0.052f);
+            var quit = new Button { Id = "Quit", Size = size, Cut = 0.008f, Press = Application.Quit, Root = Ui.Node("Quit", root, new Vector3(0f, -0.275f, -0.006f)) };
+            quit.Panel = Ui.Card(quit.Root, size, null, ((Color)new Color32(86, 96, 112, 255)).linear, quit.Cut);
+            Text("QUIT TO DESKTOP", 0.03f, 0f, 0f, Color.white, parent: quit.Root);
+            buttons.Add(quit);
+        }
+
+        void Card(string id, string art, float x, string title, string note, Action press)
+        {
+            var size = new Vector2(0.282f, 0.398f);
+            var card = new Button { Id = id, Size = size, Cut = 0.026f, Press = press, Root = Ui.Node(id, root, new Vector3(x, 0.027f, -0.006f)) };
+            card.Panel = Ui.Card(card.Root, size, art, Color.white, card.Cut);
+            Text(title, 0.042f, 0f, -0.131f, Color.white, parent: card.Root);
+            Text(note, 0.025f, 0f, -0.167f, new Color(0.72f, 0.74f, 0.82f), parent: card.Root);
+            buttons.Add(card);
+        }
+
+        void Text(string text, float height, float x, float y, Color colour, TextAlignmentOptions align = TextAlignmentOptions.Center, Transform parent = null)
+        {
+            var label = Draw.Label(parent != null ? parent : root, height, colour, overlay: true, align: align, width: 0.4f);
+            if (align == TextAlignmentOptions.Left) x += 0.2f;
+            label.transform.localPosition = new Vector3(x, y, -0.004f);
+            label.characterSpacing = 6f;
+            label.text = text;
+        }
+
+        void Tab(float left, float right, float bottom, float top, Color colour)
+        {
+            float lean = top - bottom;
+            Ui.Poly(root, colour, -1, new Vector2(left, bottom), new Vector2(left + lean, top), new Vector2(right + lean, top), new Vector2(right, bottom));
+        }
+
+        /// <summary>A rectangle with the top-left and bottom-right corners clipped.</summary>
+        void Box(float x, float y, float w, float h, float cut, Color colour, int order)
+        {
+            float l = x - w / 2f, r = x + w / 2f, b = y - h / 2f, t = y + h / 2f;
+            Ui.Poly(root, colour, order, new Vector2(l, b), new Vector2(l, t - cut), new Vector2(l + cut, t),
+                    new Vector2(r, t), new Vector2(r, b + cut), new Vector2(r - cut, b));
         }
 
         void Frame(Vector2 size, string title, string subtitle, Color accent, float titleSize)

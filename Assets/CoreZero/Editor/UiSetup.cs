@@ -28,6 +28,16 @@ namespace CoreZero.EditorTools
             string path = UiFolder + "/Panel.mat";
             if (AssetDatabase.LoadAssetAtPath<Material>(path) == null)
                 AssetDatabase.CreateAsset(new Material(Shader.Find("CoreZero/Panel")), path);
+            if (AssetDatabase.LoadAssetAtPath<Material>(UiFolder + "/Card.mat") == null)
+                AssetDatabase.CreateAsset(new Material(Shader.Find("CoreZero/Card")), UiFolder + "/Card.mat");
+            foreach (var guid in AssetDatabase.FindAssets("t:Texture2D", new[] { UiFolder + "/Cards" }))
+            {
+                var importer = (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GUIDToAssetPath(guid));
+                importer.npotScale = TextureImporterNPOTScale.None;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.anisoLevel = 4;
+                importer.SaveAndReimport();
+            }
             AssetDatabase.SaveAssets();
             Debug.Log("CoreZero UI resources ready.");
         }
