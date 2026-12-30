@@ -14,15 +14,36 @@ namespace CoreZero
         public float spinSpeed;
         public Vector3 spinAxis = Vector3.up;
 
-        Quaternion baseRotation;
+        // Motion is piecewise: each segment is a pure function of match time, so changes stay continuous.
+        Quaternion segmentRotation;
+        float segmentStart, lastTime;
         bool initialised;
 
         /// <summary>Pose is a pure function of match time, so every client agrees on it.</summary>
         public void SetTime(float time)
         {
-            if (!initialised) { baseRotation = transform.rotation; initialised = true; }
+            Initialise();
+            lastTime = time;
             if (spinSpeed != 0f)
-                transform.rotation = Quaternion.AngleAxis(spinSpeed * time, spinAxis.normalized) * baseRotation;
+                transform.rotation = Quaternion.AngleAxis(spinSpeed * (time - segmentStart), spinAxis.normalized) * segmentRotation;
+        }
+
+        /// <summary>Start a new motion segment from the current pose.</summary>
+        public void SetSpin(float speed, Vector3 axis)
+        {
+            Initialise();
+            SetTime(lastTime);
+            segmentRotation = transform.rotation;
+            segmentStart = lastTime;
+            spinSpeed = speed;
+            spinAxis = axis;
+        }
+
+        void Initialise()
+        {
+            if (initialised) return;
+            segmentRotation = transform.rotation;
+            initialised = true;
         }
 
         public Vector3 VelocityAt(Vector3 point) =>

@@ -32,3 +32,4 @@ Still needed before those assets are made: energy cell, flux pickup, hologram UI
 | Flux pickup | "steel hex nut scrap metal pieces" | Chamfered hexagonal nut with a round bore, bare steel |
 | Hologram UI | "holographic tactical map globe sci-fi UI blue" | Translucent cyan globe of latitude/longitude lines, bright pin markers, thin-framed panels |
 | Bolts / tracers | "tracer fire night photo streaks" | Long thin streak, hot bright core, colour fading along the tail |
+| Explosion / hit sparks | "metal sparks burst long exposure black background" | Many thin radial streaks from one centre, hot yellow-white core fading to orange, uneven lengths |

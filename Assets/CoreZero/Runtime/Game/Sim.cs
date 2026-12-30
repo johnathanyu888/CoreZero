@@ -1,0 +1,432 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CoreZero
+{
+    /// <summary>
+    /// The whole tower-defense game. Every change goes through a public command here, so a network
+    /// authority can own it later. Deterministic for a given seed and input sequence.
+    /// </summary>
+    public partial class Sim
+    {
+        public readonly Surface[] Rings;
+        public readonly Socket[] Sockets;
+        public readonly List<Turret> Turrets = new List<Turret>();
+        public readonly List<Enemy> Enemies = new List<Enemy>();
+        public readonly List<Projectile> Projectiles = new List<Projectile>();
+        public readonly List<Pickup> Pickups = new List<Pickup>();
+        public readonly List<Pod> Pods = new List<Pod>();
+        public readonly List<Fx> Events = new List<Fx>();
+        public readonly List<Mod> Mods = new List<Mod>();
+        public readonly Mod[] Offer = new Mod[3];
+        public readonly List<Vector3> Breaches = new List<Vector3>();
+
+        public Phase Phase { get; private set; } = Phase.Briefing;
+        public int Wave { get; private set; } = 1;
+        public float PhaseTime { get; private set; } = 12f;
+        public float Reactor { get; private set; } = Balance.ReactorHealth;
+        public float ReactorMax { get; private set; } = Balance.ReactorHealth;
+        public int Flux { get; private set; } = Balance.StartingFlux;
+        public float ShiftWarning { get; private set; } // seconds until the rings move
+        public float Time { get; private set; }
+
+        readonly System.Random random;
+        readonly Queue<EnemyKind> spawnQueue = new Queue<EnemyKind>();
+        readonly float[] ringSpeed;
+        readonly Vector3[] ringAxis;
+        readonly float[] ringBrake, leverCooldown;
+        readonly Vector3[] shiftAxis;
+        float spawnTimer, shiftTimer, shiftRemaining;
+        int nextId = 1;
+
+        public Sim(Surface[] rings, int seed, int socketsPerRing = 6)
+        {
+            Rings = rings;
+            random = new System.Random(seed);
+            ringSpeed = new float[rings.Length];
+            ringAxis = new Vector3[rings.Length];
+            ringBrake = new float[rings.Length];
+            leverCooldown = new float[rings.Length];
+            shiftAxis = new Vector3[rings.Length];
+            Sockets = new Socket[rings.Length * socketsPerRing];
+            for (int r = 0; r < rings.Length; r++)
+            {
+                ringSpeed[r] = rings[r].spinSpeed;
+                ringAxis[r] = rings[r].spinAxis;
+                for (int i = 0; i < socketsPerRing; i++)
+                {
+                    float a = (i + r * 0.33f) * Mathf.PI * 2f / socketsPerRing;
+                    var outward = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                    // Alternate above and below the band so both hemispheres get firing arcs.
+                    var up = i % 2 == 0 ? Vector3.up : Vector3.down;
+                    Sockets[r * socketsPerRing + i] = new Socket
+                    { Ring = r, LocalUp = up, Local = outward * rings[r].radius + up * rings[r].tubeRadius };
+                }
+            }
+            PlanBreaches();
+        }
+
+        public bool Has(Mod mod) => Mods.Contains(mod);
+        public float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
+        public Vector3 SocketPosition(int i) => Rings[Sockets[i].Ring].transform.TransformPoint(Sockets[i].Local);
+        public Vector3 SocketUp(int i) => Rings[Sockets[i].Ring].transform.TransformDirection(Sockets[i].LocalUp);
+        public Vector3 Position(Turret t) => SocketPosition(t.Socket) + SocketUp(t.Socket) * 0.8f;
+        public float RingBrakeLeft(int ring) => ringBrake[ring];
+        public float LeverReadyIn(int ring) => leverCooldown[ring];
+        public int Cost(TurretKind kind) =>
+            Mathf.RoundToInt(Balance.Turrets[(int)kind].Cost * (Has(Mod.Salvage) ? 0.75f : 1f));
+
+        // ---------------------------------------------------------------- commands
+
+        public Turret PlaceTurret(TurretKind kind, int socket, int paid = -1)
+        {
+            if (socket < 0 || socket >= Sockets.Length || Sockets[socket].Turret != null) return null;
+            int cost = paid < 0 ? Cost(kind) : 0;
+            if (cost > Flux) return null;
+            Flux -= cost;
+            var turret = new Turret
+            {
+                Kind = kind, Socket = socket, Ring = Sockets[socket].Ring, Id = nextId++,
+                Health = Balance.Turrets[(int)kind].Health
+            };
+            Sockets[socket].Turret = turret;
+            Turrets.Add(turret);
+            Events.Add(new Fx(FxKind.Deploy, SocketPosition(socket)));
+            return turret;
+        }
+
+        /// <summary>Pay for a seed pod that now exists in the world.</summary>
+        public Pod TakePod(TurretKind kind, Vector3 position)
+        {
+            int cost = Cost(kind);
+            if (cost > Flux) return null;
+            Flux -= cost;
+            var pod = new Pod { Kind = kind, Position = position, Paid = cost, Life = -1f };
+            Pods.Add(pod);
+            return pod;
+        }
+
+        public void ThrowPod(Pod pod, Vector3 velocity) { pod.Velocity = velocity; pod.Life = 6f; }
+
+        public void OverchargeTurret(Turret turret)
+        {
+            float seconds = Balance.OverdriveSeconds + (Has(Mod.LongOverdrive) ? 10f : 0f);
+            turret.Overdrive = seconds;
+            turret.Silenced = 0f;
+            Events.Add(new Fx(FxKind.Deploy, Position(turret)));
+            if (!Has(Mod.ChainCell)) return;
+            Turret second = null;
+            float best = float.MaxValue;
+            foreach (var t in Turrets)
+            {
+                if (t == turret || t.Overdrive > 0f) continue;
+                float d = (Position(t) - Position(turret)).sqrMagnitude;
+                if (d < best) { best = d; second = t; }
+            }
+            if (second == null) return;
+            second.Overdrive = seconds;
+            Events.Add(new Fx(FxKind.Arc, Position(turret), Position(second)));
+        }
+
+        public void RepairTurret(Turret turret, float amount) =>
+            turret.Health = Mathf.Min(Balance.Turrets[(int)turret.Kind].Health, turret.Health + amount);
+
+        public void RestoreReactor(float amount) => Reactor = Mathf.Min(ReactorMax, Reactor + amount);
+
+        public void DamageReactor(float amount)
+        {
+            if (Phase == Phase.Won || Phase == Phase.Lost) return;
+            Reactor = Mathf.Max(0f, Reactor - amount);
+            Events.Add(new Fx(FxKind.Hurt, Vector3.zero));
+            if (Reactor <= 0f) Phase = Phase.Lost;
+        }
+
+        /// <summary>Override lever: brake a ring for 8 seconds.</summary>
+        public bool PullLever(int ring)
+        {
+            if (leverCooldown[ring] > 0f) return false;
+            leverCooldown[ring] = 30f;
+            ringBrake[ring] = 8f;
+            Events.Add(new Fx(FxKind.Shift, Rings[ring].transform.position));
+            return true;
+        }
+
+        public void ReadyUp() { if (Phase == Phase.Intermission || Phase == Phase.Briefing) PhaseTime = 0f; }
+
+        public void ChooseMod(int index)
+        {
+            if (Phase != Phase.Draft) return;
+            var mod = Offer[Mathf.Clamp(index, 0, 2)];
+            Mods.Add(mod);
+            if (mod == Mod.CoreArmour) { ReactorMax += 250f; Reactor = ReactorMax; }
+            Phase = Phase.Briefing;
+            PhaseTime = 12f;
+            PlanBreaches();
+        }
+
+        /// <summary>Damage from a direction; a breacher's plate stops everything from the front but heavy hits.</summary>
+        public void DamageEnemy(Enemy enemy, float amount, Vector3 from, bool piercing = false)
+        {
+            if (enemy.Dead) return;
+            if (enemy.Shield && !piercing)
+            {
+                Vector3 facing = -enemy.Position.normalized; // breachers face the reactor
+                if (Vector3.Dot((from - enemy.Position).normalized, facing) > 0.35f) return;
+            }
+            enemy.Health -= amount;
+            if (enemy.Health > 0f) return;
+            Kill(enemy, true);
+        }
+
+        void Kill(Enemy enemy, bool reward)
+        {
+            if (enemy.Dead) return;
+            enemy.Dead = true;
+            Unclamp(enemy);
+            if (enemy.Ring >= 0) Rings[enemy.Ring].SetSpin(ringSpeed[enemy.Ring], ringAxis[enemy.Ring]);
+            enemy.Ring = -1;
+            Events.Add(new Fx(FxKind.Burst, enemy.Position));
+            if (reward)
+                Pickups.Add(new Pickup { Position = enemy.Position, Value = Balance.Enemies[(int)enemy.Kind].Flux });
+        }
+
+        void Unclamp(Enemy enemy)
+        {
+            if (enemy.Clamped == null) return;
+            enemy.Clamped.Leeches--;
+            enemy.Clamped = null;
+        }
+
+        /// <summary>Hand grabbed a leech: it comes off the turret and is dead once thrown.</summary>
+        public void RipLeech(Enemy enemy)
+        {
+            Unclamp(enemy);
+            Kill(enemy, true);
+        }
+
+        public Enemy Spawn(EnemyKind kind, Vector3 position)
+        {
+            var stats = Balance.Enemies[(int)kind];
+            float scale = 1f + (Wave - 1) * 0.09f;
+            var enemy = new Enemy
+            {
+                Kind = kind, Id = nextId++, Position = position, Health = stats.Health * scale,
+                Shield = kind == EnemyKind.Breacher, Timer = 2f
+            };
+            Enemies.Add(enemy);
+            return enemy;
+        }
+
+        public void CollectFlux(Pickup pickup)
+        {
+            Flux += pickup.Value;
+            Pickups.Remove(pickup);
+            Events.Add(new Fx(FxKind.Pickup, pickup.Position));
+        }
+
+        // ---------------------------------------------------------------- tick
+
+        public void Step(float dt, Vector3 player)
+        {
+            Time += dt;
+            if (Phase == Phase.Won || Phase == Phase.Lost) return;
+            StepRings(dt);
+            StepPhase(dt);
+            StepPods(dt);
+            StepEnemies(dt);
+            StepTurrets(dt);
+            StepProjectiles(dt);
+            StepPickups(dt, player);
+            Enemies.RemoveAll(e => e.Dead);
+        }
+
+        void StepPhase(float dt)
+        {
+            if (Phase == Phase.Draft) return;
+            PhaseTime -= dt;
+            switch (Phase)
+            {
+                case Phase.Briefing:
+                    if (PhaseTime <= 0f) StartWave();
+                    break;
+                case Phase.Intermission:
+                    if (PhaseTime <= 0f) OpenDraft();
+                    break;
+                case Phase.Combat:
+                    spawnTimer -= dt;
+                    if (spawnQueue.Count > 0 && spawnTimer <= 0f)
+                    {
+                        var kind = spawnQueue.Dequeue();
+                        Vector3 port = Breaches[random.Next(Breaches.Count)];
+                        Spawn(kind, port * (Balance.ShellRadius - 1.5f) +
+                                    new Vector3(Range(-1f, 1f), Range(-1f, 1f), Range(-1f, 1f)));
+                        spawnTimer = kind == EnemyKind.Swarmer ? 0.45f : 2f;
+                    }
+                    if (spawnQueue.Count == 0 && Enemies.Count == 0)
+                    {
+                        if (Wave >= Balance.Waves) Phase = Phase.Won;
+                        else { Phase = Phase.Intermission; PhaseTime = 20f; Projectiles.Clear(); }
+                    }
+                    break;
+            }
+        }
+
+        void PlanBreaches()
+        {
+            Breaches.Clear();
+            int ports = Mathf.Min(2 + Wave / 3, 5);
+            for (int i = 0; i < ports; i++)
+            {
+                var d = new Vector3(Range(-1f, 1f), Range(-0.8f, 0.8f), Range(-1f, 1f));
+                Breaches.Add(d.sqrMagnitude < 0.01f ? Vector3.forward : d.normalized);
+            }
+        }
+
+        void StartWave()
+        {
+            Phase = Phase.Combat;
+            spawnTimer = 0f;
+            shiftTimer = Wave >= 2 ? 18f : float.MaxValue;
+            var wave = new List<EnemyKind>();
+            void Add(EnemyKind kind, int count) { for (int i = 0; i < count; i++) wave.Add(kind); }
+            Add(EnemyKind.Swarmer, 5 + Wave * 2);
+            Add(EnemyKind.Leech, Mathf.Max(0, Wave - 1));
+            Add(EnemyKind.Breacher, Wave >= 4 ? (Wave - 2) / 2 : 0);
+            Add(EnemyKind.Disruptor, Wave >= 5 ? (Wave - 3) / 2 : 0);
+            for (int i = wave.Count - 1; i > 0; i--)
+            {
+                int j = random.Next(i + 1);
+                (wave[i], wave[j]) = (wave[j], wave[i]);
+            }
+            if (Wave % 4 == 0) wave.Add(EnemyKind.Hijacker);
+            spawnQueue.Clear();
+            foreach (var kind in wave) spawnQueue.Enqueue(kind);
+            foreach (var breach in Breaches) Events.Add(new Fx(FxKind.Breach, breach * Balance.ShellRadius, Vector3.zero));
+        }
+
+        void OpenDraft()
+        {
+            Wave++;
+            var pool = new List<Mod>();
+            foreach (Mod mod in System.Enum.GetValues(typeof(Mod)))
+                if (!Has(mod) || mod == Mod.CoreArmour) pool.Add(mod);
+            for (int i = 0; i < 3; i++)
+            {
+                int pick = random.Next(pool.Count);
+                Offer[i] = pool[pick];
+                if (pool.Count > 1) pool.RemoveAt(pick);
+            }
+            Phase = Phase.Draft;
+        }
+
+        void StepRings(float dt)
+        {
+            // Telegraphed shift: warn for 8 s, then every ring rolls to a new plane over 3 s.
+            if (Phase == Phase.Combat)
+            {
+                shiftTimer -= dt;
+                if (shiftTimer <= 0f && ShiftWarning <= 0f && shiftRemaining <= 0f)
+                {
+                    ShiftWarning = 8f;
+                    for (int i = 0; i < Rings.Length; i++)
+                        shiftAxis[i] = new Vector3(Range(-1f, 1f), Range(-0.3f, 0.3f), Range(-1f, 1f)).normalized;
+                    Events.Add(new Fx(FxKind.Alarm, Vector3.zero));
+                }
+            }
+            if (ShiftWarning > 0f)
+            {
+                ShiftWarning -= dt;
+                if (ShiftWarning <= 0f)
+                {
+                    shiftRemaining = 3f;
+                    Events.Add(new Fx(FxKind.Shift, Vector3.zero));
+                }
+            }
+            else if (shiftRemaining > 0f)
+            {
+                shiftRemaining -= dt;
+                if (shiftRemaining <= 0f) shiftTimer = 30f;
+            }
+
+            for (int i = 0; i < Rings.Length; i++)
+            {
+                ringBrake[i] = Mathf.Max(0f, ringBrake[i] - dt);
+                leverCooldown[i] = Mathf.Max(0f, leverCooldown[i] - dt);
+                float speed = ringSpeed[i];
+                Vector3 axis = ringAxis[i];
+                if (shiftRemaining > 0f) { speed = 15f; axis = shiftAxis[i]; }
+                Enemy rider = null;
+                foreach (var e in Enemies) if (!e.Dead && e.Ring == i) rider = e;
+                if (rider != null)
+                {
+                    // A hijacked ring lurches and reverses.
+                    speed = Mathf.Sin(Time * 1.7f) > 0f ? 22f : -22f;
+                    axis = ringAxis[i];
+                }
+                if (ringBrake[i] > 0f) speed = 0f;
+                if (!Mathf.Approximately(speed, Rings[i].spinSpeed) || axis != Rings[i].spinAxis)
+                    Rings[i].SetSpin(speed, axis);
+            }
+        }
+
+        void StepPods(float dt)
+        {
+            for (int i = Pods.Count - 1; i >= 0; i--)
+            {
+                var pod = Pods[i];
+                if (pod.Life < 0f) continue; // still in the hand
+                pod.Life -= dt;
+                int target = -1;
+                float best = 7f;
+                for (int s = 0; s < Sockets.Length; s++)
+                {
+                    if (Sockets[s].Turret != null) continue;
+                    float d = Vector3.Distance(pod.Position, SocketPosition(s));
+                    if (d < best) { best = d; target = s; }
+                }
+                if (target >= 0)
+                {
+                    Vector3 to = SocketPosition(target) - pod.Position;
+                    if (to.magnitude < 0.6f || to.magnitude <= pod.Velocity.magnitude * dt + 0.6f)
+                    {
+                        PlaceTurret(pod.Kind, target, pod.Paid);
+                        Pods.RemoveAt(i);
+                        continue;
+                    }
+                    // Soft magnetic homing: steer toward the socket without snapping.
+                    float speed = Mathf.Max(pod.Velocity.magnitude, 6f);
+                    pod.Velocity = Vector3.Lerp(pod.Velocity, to.normalized * speed, 1f - Mathf.Exp(-4f * dt));
+                }
+                pod.Position += pod.Velocity * dt;
+                if (pod.Life <= 0f || pod.Position.magnitude > Balance.ShellRadius)
+                {
+                    Flux += pod.Paid; // a missed throw is refunded
+                    Pods.RemoveAt(i);
+                }
+            }
+        }
+
+        void StepPickups(float dt, Vector3 player)
+        {
+            float reach = Has(Mod.Magnet) ? 12f : 6f;
+            for (int i = Pickups.Count - 1; i >= 0; i--)
+            {
+                var p = Pickups[i];
+                Vector3 to = player - p.Position;
+                Vector3 pull = to.magnitude < reach ? to.normalized * 9f : -p.Position.normalized * 0.6f;
+                foreach (var t in Turrets)
+                    if (t.Kind == TurretKind.Siphon && !t.Disabled &&
+                        Vector3.Distance(Position(t), p.Position) < Balance.Turrets[4].Range)
+                        pull = to.normalized * 6f;
+                p.Velocity = Vector3.Lerp(p.Velocity, pull, 1f - Mathf.Exp(-3f * dt));
+                p.Position += p.Velocity * dt;
+                if (to.magnitude < 0.8f) CollectFlux(p);
+                else if (p.Position.magnitude < Balance.CoreRadius + 0.3f)
+                {
+                    Flux += p.Value; // the reactor banks anything that drifts into it
+                    Pickups.RemoveAt(i);
+                }
+            }
+        }
+    }
+}
