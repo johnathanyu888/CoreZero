@@ -21,9 +21,10 @@ namespace CoreZero.EditorTools
         {
             ("Dark", "#161A23", 0.1f, 0.72f, 0f), ("Slate", "#2A3344", 0.45f, 0.5f, 0f), ("Alloy", "#959CA5", 0.9f, 0.32f, 0f),
             ("White", "#CFD3D6", 0.1f, 0.45f, 0f), ("Rubber", "#34373A", 0f, 0.85f, 0f), ("Copper", "#C4763F", 0.9f, 0.35f, 0f),
-            ("Gold", "#DBAD45", 1f, 0.3f, 0f), ("Hazard", "#E07F00", 0.2f, 0.5f, 0f), ("Cyan", "#00E5FF", 0f, 0.4f, 1.6f),
+            ("Gold", "#DBAD45", 1f, 0.3f, 0f), ("Hazard", "#E07F00", 0.2f, 0.5f, 0f), ("Cyan", "#6FDDE6", 0f, 0.4f, 1.6f),
             ("Orange", "#FF7A00", 0f, 0.4f, 1.6f), ("Red", "#FF294A", 0f, 0.4f, 1.6f), ("Violet", "#8A55FF", 0f, 0.4f, 1.6f),
-            ("Plate", "#4B4B4F", 0.2f, 0.62f, 0f), ("Paint", "#86868C", 0f, 0.8f, 0f), ("Lamp", "#FFE9D6", 0f, 0.4f, 1.6f), ("Plate2", "#3F3F43", 0.2f, 0.62f, 0f), ("Ember", "#BC5422", 0f, 0.5f, 0.7f), ("Frost", "#2781BC", 0f, 0.5f, 0.7f),
+            ("Plate", "#596063", 0.3f, 0.55f, 0f), ("Plate2", "#3B4144", 0.3f, 0.6f, 0f), ("Trim", "#8B9092", 0.6f, 0.4f, 0f),
+            ("Steel", "#27455C", 0.4f, 0.45f, 0f), ("Lamp", "#EAF4F6", 0f, 0.4f, 1.3f),
         };
 
         static readonly Dictionary<Mesh, Mesh> baked = new Dictionary<Mesh, Mesh>();

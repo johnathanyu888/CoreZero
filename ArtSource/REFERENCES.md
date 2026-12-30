@@ -71,9 +71,10 @@ Other screens, same two sources: "Review settings" (art card, black rows with ar
 "Choose experience" for Pause; "Select game mode" for upgrades; the row of small picture tiles for the build palette;
 the terminal's screen (title over underlined numbers) for the wrist panel; the floating "Matchmaking terminal" strip for the wave banner.
 
-## Arena surroundings: copied from one example
+## Arena surroundings and reactor: Lone Echo station interiors
 
-Echo Arena screenshots in https://uploadvr.com/echo-arena-vr-review/ (hero: the orange-end shot, `echo-arena-image-2.jpg`; cool end: `echo-arena-image-1.jpg`).
-Huge flat plates, triangle lattice and dot print, short light strips, dark bands with painted distance numbers, round lamps,
-framed pyramids, a ringed bay at each end, each end flooded with one sampled colour (maroon `#4d1b22`, navy `#122542`).
-These replace the earlier "arena wall" traits above. No Echo art, logos or names are used.
+Matthew Cooke, "Lighting for Lone Echo" (https://mattcooke.artstation.com): screenshots -16 (reactor room), -10 (shelving bay), -09 (round hatch).
+One palette everywhere: gunmetal panels, steel-blue beams, white strip lights, one teal glow (`#6FDDE6`), small amber accents.
+Wall: cube-sphere of panel modules (hatch, shelving, braced bay, pipe run, light strips, labelled panel) with beams on the cube edges.
+Reactor: gridded teal column between dark slabs, four pylons, one thin ring, mirrored plinths with amber lights.
+There are no coloured sides or ends. This replaces the earlier Echo Arena wall traits. No game art, logos or names are used.

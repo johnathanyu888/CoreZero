@@ -13,9 +13,10 @@ PALETTE = {
     "Alloy": ((0.30, 0.33, 0.37), 0.9, 0.32, 0), "White": ((0.62, 0.64, 0.66), 0.1, 0.45, 0),
     "Rubber": ((0.035, 0.038, 0.042), 0.0, 0.85, 0), "Copper": ((0.55, 0.18, 0.05), 0.9, 0.35, 0),
     "Gold": ((0.70, 0.42, 0.06), 1.0, 0.3, 0), "Hazard": ((0.75, 0.22, 0.0), 0.2, 0.5, 0),
-    "Cyan": ((0.0, 0.78, 1.0), 0, 0.4, 3), "Orange": ((1.0, 0.20, 0.0), 0, 0.4, 3),
-    "Red": ((1.0, 0.02, 0.07), 0, 0.4, 3), "Plate": ((0.07, 0.07, 0.078), 0.2, 0.62, 0),
-    "Paint": ((0.24, 0.24, 0.26), 0.0, 0.8, 0), "Plate2": ((0.049, 0.049, 0.055), 0.2, 0.62, 0), "Lamp": ((1.0, 0.82, 0.66), 0, 0.4, 3), "Ember": ((0.5, 0.09, 0.02), 0, 0.5, 1), "Frost": ((0.02, 0.22, 0.5), 0, 0.5, 1), "Violet": ((0.25, 0.08, 1.0), 0, 0.4, 3),
+    "Cyan": ((0.16, 0.72, 0.79), 0, 0.4, 3), "Orange": ((1.0, 0.20, 0.0), 0, 0.4, 3),
+    "Red": ((1.0, 0.02, 0.07), 0, 0.4, 3), "Violet": ((0.25, 0.08, 1.0), 0, 0.4, 3),
+    "Plate": ((0.10, 0.115, 0.12), 0.3, 0.55, 0), "Plate2": ((0.045, 0.052, 0.057), 0.3, 0.6, 0), "Trim": ((0.26, 0.28, 0.29), 0.6, 0.4, 0),
+    "Steel": ((0.020, 0.060, 0.105), 0.4, 0.45, 0), "Lamp": ((0.82, 0.91, 0.92), 0, 0.4, 3),
 }
 MAT_INDEX = {name: i for i, name in enumerate(PALETTE)}
 
@@ -146,128 +147,175 @@ def basis(at, up):
     return Matrix((x, y, n)).transposed().to_4x4(), x, y, n
 
 
-def numeral(part, text, at, up, height, mat):
-    """Squared painted numbers, as on the Echo Arena walls: seven-segment strokes."""
-    segments = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd"}
-    frame, x, y, n = basis(at, up)
-    w, h, t = height * 0.55, height, height * 0.18
-    shapes = {"a": (0, h / 2, w, t), "g": (0, 0, w, t), "d": (0, -h / 2, w, t), "f": (-w / 2, h / 4, t, h / 2),
-              "b": (w / 2, h / 4, t, h / 2), "e": (-w / 2, -h / 4, t, h / 2), "c": (w / 2, -h / 4, t, h / 2)}
-    for i, char in enumerate(text):
-        offset = (i - (len(text) - 1) / 2) * w * 1.7
-        for key in segments[char]:
-            sx, sy, sw, sh = shapes[key]
-            part.box((sw, sh, 0.05), matrix=Matrix.Translation(at + x * (offset + sx) + y * sy) @ frame, mat=mat, bevel=0)
+# Hull copied from Lone Echo station interiors (see REFERENCES.md). A cube-sphere: no poles, so no ends or sides.
+# A module is drawn on a flat 6 x 6 m tile: x right, y up, z out of the wall into the room.
+class Tile:
+    def __init__(self, part, at, x, y, n):
+        self.part, self.at = part, at
+        self.frame = Matrix((x, y, n)).transposed().to_4x4()
+
+    def point(self, x, y, z):
+        return self.at + self.frame @ Vector((x, y, z))
+
+    def box(self, x, y, z, w, h, d, mat, turn=0.0):
+        m = Matrix.Translation(self.point(x, y, z)) @ self.frame @ Matrix.Rotation(turn, 4, "Z")
+        self.part.box((w, h, d), matrix=m, mat=mat, bevel=0)
+
+    def rod(self, a, b, r, mat, seg=6):
+        self.part.rod(self.point(*a), self.point(*b), r, mat, seg)
+
+    def ring(self, r, thick, z, mat, x=0.0, y=0.0, seg=24):
+        pts = [(x + r * math.cos(TAU * i / seg), y + r * math.sin(TAU * i / seg), z) for i in range(seg + 1)]
+        for a, b in zip(pts, pts[1:]):
+            self.rod(a, b, thick, mat, 6)
 
 
-# Layout copied from Echo Arena screenshots (see REFERENCES.md). The pole axis is Y: +Y is the warm end.
+def m_panel(t):  # layered access panel with vent slats
+    t.box(0, 0, 0.08, 4.6, 4.6, 0.16, "Plate")
+    t.box(0, 0.7, 0.2, 3.6, 2.2, 0.1, "Plate2")
+    for k in range(6):
+        t.box(0, -0.8 - k * 0.24, 0.18, 2.6, 0.09, 0.08, "Trim")
+    for x in (-2.0, 2.0):
+        for y in (-2.0, 2.0):
+            t.box(x, y, 0.2, 0.22, 0.22, 0.1, "Trim")
+    for k in range(9):  # hazard stripe along the foot
+        t.box(-1.6 + k * 0.4, -2.55, 0.14, 0.2, 0.34, 0.08, "Hazard" if k % 2 == 0 else "Dark")
+    for k in range(3):  # radiation-style triangle of marks
+        a = TAU * k / 3 + math.pi / 2
+        t.box(-0.9 + 0.3 * math.cos(a), 0.9 + 0.3 * math.sin(a), 0.27, 0.34, 0.14, 0.05, "Hazard", a + math.pi / 2)
+    for k in range(3):  # label lines
+        t.box(0.75, 1.3 - k * 0.3, 0.27, 1.3 - k * 0.3, 0.1, 0.05, "Trim")
+
+
+def m_brace(t):  # open bay with a steel cross brace
+    t.box(0, 0, -0.02, 5.0, 5.0, 0.05, "Plate2")
+    for x, y, w, h in ((0, 1.65, 1.8, 0.7), (0, -1.65, 1.8, 0.7), (-1.65, 0, 0.7, 1.4), (1.65, 0, 0.7, 1.4)):  # gear behind the brace
+        t.box(x, y, 0.08, w, h, 0.18, "Plate")
+        t.box(x, y, 0.19, w * 0.7, 0.1, 0.05, "Trim")
+    for s in (-1, 1):
+        t.box(s * 2.55, 0, 0.2, 0.36, 5.4, 0.42, "Plate")
+        t.box(0, s * 2.55, 0.2, 5.4, 0.36, 0.42, "Plate")
+        t.rod((-2.4, -2.4 * s, 0.2), (2.4, 2.4 * s, 0.2), 0.12, "Steel")
+    t.box(0, 0, 0.3, 0.8, 0.8, 0.22, "Trim", math.pi / 4)
+
+
+def m_pipes(t):  # pipe run with clamps and a cable tray
+    for x, r, mat in ((-1.6, 0.34, "Trim"), (-0.7, 0.22, "Steel"), (-0.15, 0.13, "Dark")):
+        t.rod((x, -3.0, 0.4), (x, 3.0, 0.4), r, mat, 8)
+        for y in (-1.8, 0.0, 1.8):
+            t.box(x, y, 0.4, r * 2.3, 0.2, r * 2.3, "Plate2")
+    t.box(1.5, 0, 0.1, 1.8, 5.4, 0.2, "Plate")
+    for k in range(9):
+        t.box(1.5, -2.4 + k * 0.6, 0.23, 1.5, 0.12, 0.06, "Plate2")
+
+
+def m_rack(t):  # storage shelving on steel uprights
+    t.box(0, 0, 0.0, 4.8, 5.0, 0.08, "Plate2")
+    for x in (-2.3, 2.3):
+        t.box(x, 0, 0.42, 0.22, 5.4, 0.3, "Steel")
+    for row, y in enumerate((-1.9, -0.3, 1.3)):
+        t.box(0, y, 0.3, 4.6, 0.14, 0.55, "Trim")
+        for k in range(4):
+            x = -1.6 + k * 1.07
+            if (row + k) % 3:
+                t.box(x, y + 0.5, 0.28, 0.82, 0.8, 0.42, "Plate")
+                t.box(x, y + 0.5, 0.51, 0.5, 0.14, 0.05, "Hazard" if k == 1 else "Trim")
+            else:
+                for dx in (-0.22, 0.22):
+                    t.rod((x + dx, y + 0.1, 0.32), (x + dx, y + 1.0, 0.32), 0.19, "Trim", 8)
+
+
+def m_strip(t):  # framed pair of tall light strips
+    t.box(0, 0, 0.1, 3.4, 5.2, 0.2, "Plate")
+    for x in (-0.75, 0.75):
+        t.box(x, 0, 0.22, 0.62, 4.6, 0.08, "Dark")
+        t.box(x, 0, 0.28, 0.24, 4.0, 0.06, "Lamp")
+        for y in (-2.3, 2.3):
+            t.box(x, y, 0.32, 0.8, 0.3, 0.22, "Trim")
+    for k in range(7):
+        t.box(0, -1.8 + k * 0.6, 0.23, 0.4, 0.16, 0.07, "Plate2")
+
+
+def m_tall(t):  # teal status column behind bars, as beside the reactor there
+    t.box(0, 0, 0.08, 2.4, 5.4, 0.16, "Plate2")
+    t.box(0, 0, 0.19, 0.5, 4.4, 0.06, "Cyan")
+    for k in range(12):
+        t.box(0, -2.0 + k * 0.36, 0.24, 0.56, 0.05, 0.05, "Dark")
+    for x in (-0.95, 0.95):
+        t.rod((x, -2.8, 0.34), (x, 2.8, 0.34), 0.2, "Trim", 8)
+        t.box(x * 2.1, 0, 0.1, 0.9, 4.2, 0.2, "Plate")
+
+
+def m_hatch(t):  # round hatch ringed with light strips
+    for r, thick, z, mat in ((2.75, 0.3, 0.2, "Plate"), (2.15, 0.16, 0.34, "Trim"), (1.35, 0.12, 0.2, "Plate2")):
+        t.ring(r, thick, z, mat)
+    t.box(0, 0, 0.0, 3.0, 3.0, 0.06, "Dark")
+    t.box(0, 0, 0.04, 3.0, 3.0, 0.06, "Dark", math.pi / 4)
+    for k in range(4):
+        a = TAU * k / 4 + math.pi / 4
+        arc = [(2.45 * math.cos(a + d), 2.45 * math.sin(a + d), 0.5) for d in (-0.3, -0.15, 0.0, 0.15, 0.3)]
+        for p, q in zip(arc, arc[1:]):
+            t.rod(p, q, 0.09, "Lamp")
+        b = a + math.pi / 4
+        t.box(2.7 * math.cos(b), 2.7 * math.sin(b), 0.45, 0.8, 0.55, 0.3, "Trim", b)
+        t.box(1.5 * math.cos(b), 1.5 * math.sin(b), 0.3, 0.2, 0.2, 0.08, "Hazard", b)
+    t.ring(0.5, 0.08, 0.2, "Trim", seg=16)
+    for k in range(4):
+        a = TAU * k / 4
+        t.rod((0, 0, 0.2), (1.3 * math.cos(a), 1.3 * math.sin(a), 0.2), 0.08, "Plate")
+
+
+# by distance from the face centre: LAYOUT[rows out][columns out]
+LAYOUT = ((m_hatch, m_rack, m_tall, m_pipes), (m_panel, m_brace, m_rack, m_pipes),
+          (m_strip, m_panel, m_brace, m_panel), (m_pipes, m_strip, m_pipes, m_brace))
+CELLS, RADIUS = 7, 28.75
+
+
 def arena_shell(scene, mats):
-    random.seed(4)
-    ico = bmesh.new()
-    bmesh.ops.create_icosphere(ico, subdivisions=3, radius=1.0)
-    ico.faces.ensure_lookup_table()
-    reach = 28.2 / min(f.calc_center_median().length for f in ico.faces)  # plate centres just outside the collision sphere
-    bmesh.ops.scale(ico, vec=(reach, reach, reach), verts=ico.verts)
-    octants, done = {}, set()
-    seams = Part()
-    for face in ico.faces:  # huge plates: most are two triangles with no join between them
-        if face in done:
-            continue
-        group = [face]
-        free = [f for e in face.edges for f in e.link_faces if f != face and f not in done]
-        if free and random.random() < 0.75:
-            group.append(random.choice(free))
-        done.update(group)
-        centre = sum((f.calc_center_median() for f in group), Vector()) / len(group)
-        key = (centre.x > 0, centre.y > 0, centre.z > 0)
-        part = octants.setdefault(key, Part())
-        inward = -centre.normalized()
-        depth = random.choice((0.0, 0.0, 0.14, 0.28))
-        mat = random.choice(("Plate", "Plate", "Plate2"))
-        for f in group:
-            verts = [v.co.copy() for v in f.verts]
-            outer = [centre + (v - centre) * 0.975 for v in verts]
-            inner = [p + inward * depth for p in outer]
-            t = bmesh.new()
-            a = [t.verts.new(p) for p in outer]
-            b = [t.verts.new(p) for p in inner]
-            t.faces.new(b)
-            for i in range(3):
-                t.faces.new((a[i], a[(i + 1) % 3], b[(i + 1) % 3], b[i]))
-            part._add(t, Matrix.Identity(4), mat)
-    for edge in ico.edges:  # short light strips running part-way along a few joins
-        if random.random() < 0.13:
-            a, b = (v.co * 0.985 for v in edge.verts)
-            start = random.uniform(0.0, 0.35)
-            end = start + random.uniform(0.3, 0.62)
-            seams.rod(a.lerp(b, start), a.lerp(b, end), 0.045, "Orange" if a.y > 0 else "Cyan", 5)
-    ico.free()
+    faces = [((1, 0, 0), (0, 1, 0)), ((-1, 0, 0), (0, -1, 0)), ((0, 1, 0), (-1, 0, 0)), ((0, -1, 0), (1, 0, 0)),
+             ((0, 0, 1), (1, 0, 0)), ((0, 0, -1), (1, 0, 0))]
+    root = Part().object("ArenaShell", scene, mats)
+    for index, (normal, right) in enumerate(faces):
+        normal, right = Vector(normal), Vector(right)
+        up = normal.cross(right)
+        part = Part()
 
-    pole = Vector((0, 1, 0))
-    for y in (-19.0, -9.0, 9.0, 19.0):  # broad dark bands with the distance to the end painted on them
-        radius = math.sqrt(27.7 ** 2 - y * y)
-        n = 56
-        for i in range(n):
-            a = TAU * (i + 0.5) / n
-            at = Vector((math.cos(a) * radius, y, math.sin(a) * radius))
-            frame = basis(at, pole)[0]
-            seams.box((TAU * radius / n * 1.02, 4.2, 0.12), matrix=Matrix.Translation(at) @ frame, mat="Dark", bevel=0)
-        for degrees in (-28, 28, 152, 208):  # on the side walls, upright, as painted there
-            a = math.radians(degrees)
-            at = Vector((math.cos(a) * radius, y, math.sin(a) * radius))
-            numeral(seams, "10" if abs(y) > 15 else "20", at - at.normalized() * 0.1, Vector((0, 0, 1)), 2.9, "Paint")
-            frame, x, z, inward = basis(at - at.normalized() * 0.12, Vector((0, 0, 1)))
-            c = at - at.normalized() * 0.12
-            seams.path([c - x * 3.1 - z * 1.9, c + x * 2.5 - z * 1.9, c + x * 3.1 - z * 1.3, c + x * 3.1 + z * 1.9,
-                        c - x * 3.1 + z * 1.9, c - x * 3.1 - z * 1.9], 0.035, "Paint", seg=4)
+        def at(u, v, radius=RADIUS):  # u, v in cells from the face corner; equal angles keep cells alike
+            a, b = (math.tan((c / CELLS - 0.5) * math.pi / 2) for c in (u, v))
+            return (normal + right * a + up * b).normalized() * radius
 
-    deco = Part()
-    for i in range(14):  # dark framed pyramids standing on the wall
-        d = Vector((random.gauss(0, 1), random.gauss(0, 0.6), random.gauss(0, 1))).normalized()
-        frame, x, y, n = basis(d * 27.6, pole)
-        size = random.uniform(1.6, 2.7)
-        base = [d * 27.6 + (x * math.cos(TAU * k / 3) + y * math.sin(TAU * k / 3)) * size for k in range(3)]
-        tip = d * 27.6 + n * size * 0.8
-        t = bmesh.new()
-        v = [t.verts.new(p) for p in base] + [t.verts.new(tip)]
-        for k in range(3):
-            t.faces.new((v[k], v[(k + 1) % 3], v[3]))
-        t.faces.new((v[2], v[1], v[0]))
-        bmesh.ops.recalc_face_normals(t, faces=t.faces)
-        deco._add(t, Matrix.Identity(4), "Plate")
-        for k in range(3):  # each face split into smaller triangles, as on the floating pyramids there
-            a, b = base[k], base[(k + 1) % 3]
-            mids = [(a + b) / 2, (b + tip) / 2, (tip + a) / 2]
-            deco.path(mids + mids[:1], 0.022, "Orange" if d.y > 0 else "Cyan", seg=4)
-        colour = "Orange" if d.y > 0 else "Cyan"
-        deco.path(base + base[:1], 0.04, colour, seg=5)
-        for k in range(3):
-            deco.rod(base[k], tip, 0.04, colour, 5)
-
-    for sign, colour, glow in ((1, "Orange", "Ember"), (-1, "Cyan", "Frost")):  # the ringed bay at each end
-        axis = (0, -sign, 0)
-        deco.cyl(6.6, 0.3, (0, sign * 27.8, 0), "Plate2", axis, seg=48)
-        deco.torus(6.5, 0.7, (0, sign * 27.3, 0), "Plate", axis, seg=48, sides=8)  # thick stepped rims
-        deco.torus(4.3, 0.55, (0, sign * 27.5, 0), "Plate", axis, seg=48, sides=8)
-        deco.torus(3.45, 0.07, (0, sign * 27.35, 0), colour, axis, seg=64, sides=6)
-        deco.cyl(2.9, 0.2, (0, sign * 27.6, 0), "Dark", axis, seg=48)
-        deco.cyl(1.7, 0.2, (0, sign * 27.5, 0), glow, axis, seg=48)
-        for k in range(8):  # heavy clamps bridging the two rims
-            a = TAU * (k + 0.5) / 8
-            out = Vector((math.cos(a), 0, math.sin(a)))
-            deco.box((2.0, 0.7, 1.1), matrix=Matrix.Translation(out * 5.4 + Vector((0, sign * 27.3, 0))) @ Matrix.Rotation(-a, 4, "Y"), mat="Plate2", bevel=0.2)
+        for i in range(CELLS):
+            for j in range(CELLS):
+                corners = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]
+                centre = sum(corners, Vector()) / 4
+                n = -centre.normalized()
+                y = (up - n * up.dot(n)).normalized()
+                x = y.cross(n)
+                t = bmesh.new()
+                t.faces.new([t.verts.new(centre + (c - centre) * 0.97) for c in corners])
+                part._add(t, Matrix.Identity(4), "Plate2" if (i + j) % 2 else "Plate")
+                dx, dy = abs(i - CELLS // 2), abs(j - CELLS // 2)
+                module = LAYOUT[dy][dx]
+                if module is m_pipes and dy > dx:  # pipes run along the nearest edge
+                    x, y = y, -x
+                module(Tile(part, centre, x, y, n))
+        for side in range(4):  # heavy ribs where faces meet: steel beam, light strips, hazard collars
+            line = [at(*((k, 0) if side == 0 else (CELLS, k) if side == 1 else (k, CELLS) if side == 2 else (0, k)), 28.35)
+                    for k in range(CELLS + 1)]
+            line = [p * (28.1 / 28.35) for p in line]
+            for k, (a, b) in enumerate(zip(line, line[1:])):
+                part.rod(a, b, 0.42, "Trim" if k % 2 else "Steel", 6)
+                mid = a.lerp(b, 0.5)
+                part.rod(a.lerp(b, 0.36) * 0.984, a.lerp(b, 0.64) * 0.984, 0.07, "Lamp", 5)
+                part.rod(a.lerp(mid, 0.06), a.lerp(mid, 0.2), 0.42, "Hazard" if k % 2 else "Plate2", 6)
+        part.object(f"ShellFace{index}", scene, mats, root)
 
     back = Part()
     t = bmesh.new()
-    bmesh.ops.create_icosphere(t, subdivisions=4, radius=29.6)
+    bmesh.ops.create_icosphere(t, subdivisions=3, radius=29.8)
     bmesh.ops.reverse_faces(t, faces=t.faces)
     back._add(t, Matrix.Identity(4), "Dark")
-    root = Part().object("ArenaShell", scene, mats)
     back.object("ShellBacking", scene, mats, root, recalc=False)
-    for i, part in enumerate(octants.values()):
-        part.object(f"ShellOctant{i}", scene, mats, root)
-    seams.object("ShellSeams", scene, mats, root)
-    deco.object("ShellDecor", scene, mats, root)
 
 
 def ring(scene, mats, radius, name):
@@ -295,35 +343,47 @@ def ring(scene, mats, radius, name):
 
 
 def reactor(scene, mats):
+    """After the Lone Echo reactor room: a gridded teal column in dark slabs, flanking pylons, one thin ring,
+    and a plinth with small amber lights (mirrored, since there is no floor in zero g)."""
     p = Part()
-    n = 36
-    for i in range(n):  # central column of tall narrow tiles
-        a = TAU * i / n
+    p.cyl(1.0, 4.8, mat="Cyan", seg=32)
+    for k in range(23):  # fine grid across the glow
+        p.torus(1.02, 0.018, (0, 0, -2.2 + k * 0.2), "Dark", seg=32, sides=4)
+    for i in range(24):
+        a = TAU * i / 24
+        p.rod((1.02 * math.cos(a), 1.02 * math.sin(a), -2.4), (1.02 * math.cos(a), 1.02 * math.sin(a), 2.4), 0.014, "Dark", 4)
+    for i in range(4):  # slim dark slabs splitting the column, pylons standing off it
+        a = TAU * i / 4
         m = Matrix.Rotation(a, 4, "Z")
-        for z, h in ((-1.55, 1.3), (0, 1.55), (1.55, 1.3)):
-            p.box((0.30, 0.0001 + 0.27, h * 0.94), matrix=m @ Matrix.Translation((1.75, 0, z)) @ Matrix.Rotation(math.pi / 2, 4, "Z"),
-                  mat="Alloy" if i % 3 else "Slate", bevel=0.03)
-    p.cyl(1.68, 4.4, mat="Cyan", seg=36)  # glow seen through the tile gaps
-    for z in (-0.78, 0.78):
-        p.torus(1.95, 0.05, (0, 0, z), "Copper")
-    coils = Part()
-    for i in range(16):  # D-shaped coils: flat inner leg, round outer leg
-        a = TAU * i / 16
-        out = Vector((math.cos(a), math.sin(a), 0))
-        pts = [out * 2.05 + Vector((0, 0, -2.6))]
-        for k in range(13):
-            th = -math.pi / 2 + math.pi * k / 12
-            pts.append(out * (2.05 + 1.75 * math.cos(th)) + Vector((0, 0, 2.6 * math.sin(th))))
-        pts.append(out * 2.05 + Vector((0, 0, -2.6)))
-        coils.path(pts, 0.11, "Slate", seg=8)
-        coils.sphere(0.13, out * 3.8, "Cyan", sub=1)
-    for z, sign in ((-2.75, -1), (2.75, 1)):  # divertor rings of small tiles, plus caps
-        for i in range(48):
-            a = TAU * i / 48
+        p.box((0.34, 0.2, 5.0), matrix=m @ Matrix.Translation((1.12, 0, 0)), mat="Dark", bevel=0.03)
+        for z in (-1.9, 1.9):
+            p.box((0.5, 0.62, 1.5), matrix=m @ Matrix.Translation((2.05, 0, z)), mat="Dark", bevel=0.06)
+            p.box((0.04, 0.12, 1.2), matrix=m @ Matrix.Translation((1.78, 0, z)), mat="Cyan", bevel=0)
+            p.box((0.3, 0.7, 0.2), matrix=m @ Matrix.Translation((2.05, 0, z * 0.52)), mat="Trim", bevel=0.03)
+            p.box((0.1, 0.1, 0.08), matrix=m @ Matrix.Translation((2.32, 0.18, z * 0.62)), mat="Hazard", bevel=0)
+    p.torus(3.15, 0.045, (0, 0, 0), "Cyan", seg=72, sides=6)
+    for i in range(4):
+        a = TAU * (i + 0.5) / 4
+        p.rod((1.0 * math.cos(a), 1.0 * math.sin(a), 0), (3.15 * math.cos(a), 3.15 * math.sin(a), 0), 0.035, "Trim", 6)
+    for sign in (-1, 1):  # plinths
+        for r, z, h, mat in ((2.35, 2.55, 0.22, "Plate2"), (2.05, 2.77, 0.24, "Plate"), (1.35, 3.02, 0.3, "Trim"), (0.7, 3.3, 0.3, "Plate2")):
+            p.cyl(r, h, (0, 0, sign * z), mat, seg=8, bevel=0.04)
+        p.torus(1.7, 0.05, (0, 0, sign * 2.92), "Steel")
+        p.rod((0, 0, sign * 3.4), (0, 0, sign * 3.95), 0.14, "Dark", 8)
+        p.sphere(0.2, (0, 0, sign * 3.78), "Dark", sub=2)
+        for i in range(16):
+            a = TAU * (i + 0.5) / 16
             m = Matrix.Rotation(a, 4, "Z")
-            p.box((0.55, 0.19, 0.16), matrix=m @ Matrix.Translation((1.9, 0, z)) @ Matrix.Rotation(sign * 0.45, 4, "Y"), mat="Dark" if i % 2 else "Alloy")
-        p.cyl(1.7, 0.45, (0, 0, z + sign * 0.2), "Slate", r2=1.7 if sign < 0 else 1.0, seg=36)
-        p.torus(1.3, 0.09, (0, 0, z + sign * 0.5), "Cyan")
+            p.box((0.12, 0.2, 0.06), matrix=m @ Matrix.Translation((2.26, 0, sign * 2.69)), mat="Hazard" if i % 4 == 0 else "Cyan", bevel=0)
+            p.box((0.5, 0.14, 0.12), matrix=m @ Matrix.Translation((1.75, 0, sign * 2.93)), mat="Dark", bevel=0)
+    coils = Part()
+    for i in range(8):  # pipes bowing from plinth to plinth, clamped at the middle
+        a = TAU * (i + 0.5) / 8
+        out = Vector((math.cos(a), math.sin(a), 0))
+        pts = [out * (2.1 + 1.3 * math.cos(th)) + Vector((0, 0, 2.6 * math.sin(th))) for th in (-math.pi / 2 + math.pi * k / 12 for k in range(13))]
+        coils.path(pts, 0.09, "Steel" if i % 2 else "Trim", seg=8)
+        coils.sphere(0.17, out * 3.4, "Dark", sub=1)
+        coils.sphere(0.07, out * 3.58, "Cyan", sub=1)
     root = p.object("Reactor", scene, mats)
     coils.object("ReactorCoils", scene, mats, root)
 

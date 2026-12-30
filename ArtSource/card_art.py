@@ -90,7 +90,8 @@ world.use_nodes = True
 scene.world = world
 bg = world.node_tree.nodes["Background"]
 
-CYAN, PINK, AMBER, BLUE = (0.1, 0.75, 1.0), (1.0, 0.08, 0.45), (1.0, 0.42, 0.06), (0.12, 0.22, 1.0)
+# The station palette: teal glow, cool white, small amber, steel blue. Crimson is for enemies only.
+CYAN, PINK, AMBER, BLUE = (0.16, 0.72, 0.79), (0.6, 0.76, 0.82), (1.0, 0.42, 0.06), (0.08, 0.22, 0.38)
 
 
 def launch():
@@ -116,7 +117,7 @@ def launch():
 
 def controls():
     """Lobby card: hands reaching in close, pink and purple light."""
-    bg.inputs[0].default_value = (0.09, 0.015, 0.09, 1)
+    bg.inputs[0].default_value = (0.012, 0.03, 0.045, 1)
     place("ArenaShell", (0, 0, 0))
     place("GloveRight", (0.075, -0.02, -0.035), (-48, 8, 28))
     place("GloveLeft", (-0.085, 0.05, 0.085), (38, -12, -138))
@@ -125,7 +126,7 @@ def controls():
     wall(PINK, BLUE, 40000)
     lamp("AREA", (-0.5, -0.3, 0.3), PINK, 9, size=0.4)
     lamp("AREA", (0.5, 0.1, 0), BLUE, 14, size=0.3)
-    lamp("AREA", (0.1, -0.5, 0.5), (1, 0.85, 0.9), 4, size=0.5)
+    lamp("AREA", (0.1, -0.5, 0.5), (0.88, 0.95, 1), 4, size=0.5)
     lamp("SUN", (-8, -6, 6), PINK, 1.6)
 
 
@@ -135,7 +136,7 @@ def settings():
     place("ArenaShell", (0, 0, 0))
     place("RailLance", (0, -14, -1.0), (8, -6, 38), 2.6)
     camera((0.6, -20.5, -2.2), (-0.1, -14, 0.3), 58, focus=(0, -14.5, 0), stop=1.4)
-    wall(BLUE, (0.5, 0.2, 0.1))
+    wall(BLUE, (0.1, 0.3, 0.4))
     streak((-0.6, -14.6, 0.9), (6, -6, 6), AMBER, 0.06)
     streak((2.5, -11, -5), (-6, -2, 2), AMBER, 0.04)
     lamp("AREA", (-4, -17, 2), CYAN, 700, (0, -14, 0), 2)
@@ -144,7 +145,7 @@ def settings():
     lamp("SUN", (10, -4, 2), AMBER, 2.0)
 
 
-GREEN, VIOLET, RED = (0.15, 1.0, 0.55), (0.45, 0.15, 1.0), (1.0, 0.06, 0.05)
+GREEN, VIOLET, RED = (0.15, 0.78, 0.62), (0.25, 0.45, 0.62), (1.0, 0.06, 0.05)
 
 
 def portrait(model, key, rim, backdrop, view=(0.55, -1.0, -0.22), tilt=(8, -10, 30), scale=1.0):
@@ -170,10 +171,10 @@ for name, args in {
     # turrets, then the eight mods in enum order
     "repeater": ("Repeater", CYAN, AMBER, BLUE), "arcpylon": ("ArcPylon", VIOLET, CYAN, VIOLET), "raillance": ("RailLance", CYAN, AMBER, BLUE),
     "aegis": ("Aegis", CYAN, BLUE, (0.05, 0.5, 0.6)), "siphon": ("Siphon", GREEN, CYAN, (0.05, 0.4, 0.3)),
-    "mod0": ("EnergyCell", CYAN, VIOLET, VIOLET), "mod1": ("Repeater", AMBER, PINK, (0.6, 0.1, 0.3)),
-    "mod2": ("GloveRight", PINK, CYAN, (0.5, 0.1, 0.6), (0.55, -1.0, 0.5), (-20, 20, 70)), "mod3": ("Reactor", CYAN, BLUE, BLUE, (0.55, -1.0, -0.22), (8, -10, 30), 0.35),
-    "mod4": ("RailLance", RED, AMBER, (0.5, 0.1, 0.1), (0.3, -1.0, 0.4), (10, -20, 80)), "mod5": ("Swarmer", AMBER, CYAN, (0.5, 0.25, 0.05), (0.3, -1.0, 0.6)),
-    "mod6": ("SeedPod", GREEN, PINK, (0.1, 0.3, 0.5)), "mod7": ("EnergyCell", AMBER, RED, (0.6, 0.2, 0.05)),
+    "mod0": ("EnergyCell", CYAN, VIOLET, VIOLET), "mod1": ("Repeater", AMBER, PINK, (0.1, 0.3, 0.4)),
+    "mod2": ("GloveRight", PINK, CYAN, (0.08, 0.28, 0.4), (0.55, -1.0, 0.5), (-20, 20, 70)), "mod3": ("Reactor", CYAN, BLUE, BLUE, (0.55, -1.0, -0.22), (8, -10, 30), 0.35),
+    "mod4": ("RailLance", RED, AMBER, (0.12, 0.26, 0.34), (0.3, -1.0, 0.4), (10, -20, 80)), "mod5": ("Swarmer", AMBER, CYAN, (0.14, 0.3, 0.36), (0.3, -1.0, 0.6)),
+    "mod6": ("SeedPod", GREEN, PINK, (0.1, 0.3, 0.5)), "mod7": ("EnergyCell", AMBER, RED, (0.14, 0.3, 0.36)),
 }.items():
     CARDS[name] = lambda args=args: portrait(*args)
 

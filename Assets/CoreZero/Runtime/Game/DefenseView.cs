@@ -17,7 +17,7 @@ namespace CoreZero
 
         public Transform[] PaletteSlots { get; private set; }
 
-        static readonly Color Cyan = new Color(0f, 0.9f, 1f), Amber = new Color(1f, 0.55f, 0.05f),
+        static readonly Color Cyan = new Color(0.35f, 0.86f, 0.9f), Amber = new Color(1f, 0.55f, 0.05f),
             Crimson = new Color(1f, 0.1f, 0.2f), Gold = new Color(1f, 0.75f, 0.15f), Violet = new Color(0.55f, 0.4f, 1f),
             White = new Color(0.9f, 0.96f, 1f), Spark = new Color(1f, 0.62f, 0.2f);
         static readonly int CoreColour = Shader.PropertyToID("_CoreColor");
@@ -216,28 +216,6 @@ namespace CoreZero
             }
             motes.SetParticles(particles, particles.Length);
             motes.Play();
-
-            // Sixteen round wall lamps (core + halo) and the light spilling from each end's bay.
-            var glows = new ParticleSystem.Particle[34];
-            void Glow(int i, Vector3 at, float size, Color colour)
-            {
-                glows[i].position = at;
-                glows[i].startSize = size;
-                glows[i].startColor = colour;
-                glows[i].remainingLifetime = glows[i].startLifetime = 36000f;
-            }
-            for (int i = 0; i < 16; i++)
-            {
-                float y = 1f - (i + 0.5f) / 8f, a = i * 2.39996f, r = Mathf.Sqrt(1f - y * y); // golden spiral
-                var at = new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r) * (Balance.ShellRadius - 0.6f);
-                Glow(i * 2, at, 0.45f, new Color(1f, 0.93f, 0.86f, 1f));
-                Glow(i * 2 + 1, at, 1.8f, new Color(0.85f, 0.85f, 0.9f, 0.16f));
-            }
-            Glow(32, Vector3.back * (Balance.ShellRadius - 1.5f), 18f, new Color(1f, 0.3f, 0.12f, 0.22f));
-            Glow(33, Vector3.forward * (Balance.ShellRadius - 1.5f), 18f, new Color(0.1f, 0.55f, 1f, 0.22f));
-            var lamps = Still("Lamps and bay glow", glows.Length);
-            lamps.SetParticles(glows, glows.Length);
-            lamps.Play();
             halo = Still("Core Halo", 1);
             Halo(Cyan);
         }
