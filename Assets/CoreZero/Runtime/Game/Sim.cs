@@ -76,6 +76,12 @@ namespace CoreZero
         public int Cost(TurretKind kind) =>
             Mathf.RoundToInt(Balance.Turrets[(int)kind].Cost * (Has(Mod.Salvage) ? 0.75f : 1f));
 
+        /// <summary>Where a ring will face once the telegraphed shift finishes, for the ghost preview.</summary>
+        public Quaternion ShiftPreview(int ring) =>
+            Quaternion.AngleAxis(45f, shiftAxis[ring]) *
+            Quaternion.AngleAxis(ringSpeed[ring] * Mathf.Max(0f, ShiftWarning), ringAxis[ring].normalized) *
+            Rings[ring].transform.rotation;
+
         // ---------------------------------------------------------------- commands
 
         public Turret PlaceTurret(TurretKind kind, int socket, int paid = -1)

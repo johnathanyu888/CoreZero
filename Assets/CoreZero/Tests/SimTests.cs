@@ -163,6 +163,42 @@ namespace CoreZero.Tests
         }
 
         [Test]
+        public void GripAtThePaletteBuysAPodThenThrowingBuilds()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/CoreZero/Scenes/Arena.unity");
+            var match = Object.FindFirstObjectByType<Match>();
+            var defense = match.defense;
+            defense.seed = 5;
+            var idle = new HandInput { rotation = Quaternion.identity, position = new Vector3(-0.3f, -0.2f, 0.3f), stickY = 1f };
+            var right = new HandInput { rotation = Quaternion.identity, position = new Vector3(0.3f, -0.2f, 0.3f) };
+            match.Step(Dt, idle, right);
+            right.position = match.player.transform.InverseTransformPoint(defense.PaletteSlots[0].position);
+            match.Step(Dt, idle, right);
+            right.grip = true;
+            match.Step(Dt, idle, right);
+            Assert.AreEqual(1, defense.Sim.Pods.Count, "grip on a palette pod takes it");
+            Assert.AreEqual(Balance.StartingFlux - 40, defense.Sim.Flux);
+            Assert.IsNull(match.player.GrabbedSurface);
+            right.grip = false;
+            for (int i = 0; i < 400; i++) match.Step(Dt, idle, right);
+            Assert.AreEqual(0, defense.Sim.Pods.Count, "pod either deploys or is refunded");
+        }
+
+        [Test]
+        public void ArenaRunsAWholeWaveWithoutErrors()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/CoreZero/Scenes/Arena.unity");
+            var match = Object.FindFirstObjectByType<Match>();
+            match.defense.seed = 5;
+            var hand = new HandInput { rotation = Quaternion.identity, position = new Vector3(0.3f, -0.2f, 0.3f), trigger = true };
+            match.Step(Dt, hand, hand);
+            match.defense.Sim.PlaceTurret(TurretKind.Repeater, 0);
+            match.defense.Sim.PlaceTurret(TurretKind.Arc, 1);
+            for (int i = 0; i < 45 * 90; i++) match.Step(Dt, hand, hand);
+            Assert.AreNotEqual(Phase.Briefing, match.defense.Sim.Phase);
+        }
+
+        [Test]
         public void ThrownCellOverdrivesATurret()
         {
             var sim = NewSim();

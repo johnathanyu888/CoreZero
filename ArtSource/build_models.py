@@ -2,6 +2,7 @@
 Runs inside Blender (MCP or -b -P). Only touches datablocks prefixed CZ_ and the CoreZero scene."""
 import bpy, bmesh, math, random, sys
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 
 OUT = "C:/Users/Khali/CoreZero/ArtSource/corezero_models.blend"
 TAU = math.tau
@@ -631,6 +632,32 @@ def handrail(scene, mats):
     p.object("Handrail", scene, mats)
 
 
+def bake_ao(scene, rays=20, reach=0.7):
+    """Cavity occlusion into vertex colours, so rotating parts keep their depth at any angle."""
+    random.seed(1)
+    dirs = []
+    while len(dirs) < rays:
+        d = Vector((random.uniform(-1, 1), random.uniform(-1, 1), random.uniform(-1, 1)))
+        if 0.05 < d.length <= 1:
+            dirs.append(d.normalized())
+    for ob in scene.collection.objects:
+        me = ob.data
+        bvh = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
+        colours = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
+        cache = {}
+        for poly in me.polygons:
+            n = poly.normal
+            for li in poly.loop_indices:
+                co = me.vertices[me.loops[li].vertex_index].co
+                start = co.lerp(poly.center, 0.04) + n * 0.004
+                key = (me.loops[li].vertex_index, round(n.x, 1), round(n.y, 1), round(n.z, 1))
+                if key not in cache:
+                    hits = sum(1 for d in dirs if bvh.ray_cast(start, d if d.dot(n) > 0 else -d, reach)[0] is not None)
+                    cache[key] = 1 - hits / rays
+                a = cache[key]
+                colours.data[li].color = (a, a, a, 1)
+
+
 def build():
     scene = clean()
     mats = make_materials()
@@ -642,6 +669,7 @@ def build():
         fn(scene, mats)
     glove(scene, mats, 1, "GloveRight")
     glove(scene, mats, -1, "GloveLeft")
+    bake_ao(scene)
     bpy.data.libraries.write(OUT, {scene}, fake_user=True)
     tris = {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in scene.collection.objects}
     return tris

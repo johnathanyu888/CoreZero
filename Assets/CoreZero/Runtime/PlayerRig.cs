@@ -8,8 +8,8 @@ namespace CoreZero
     {
         public Vector3 position;
         public Quaternion rotation;
-        public bool grip, thrust, boost, stickClick;
-        public float turn;
+        public bool grip, thrust, boost, stickClick, trigger;
+        public float turn, stickY;
     }
 
     /// <summary>Echo-style zero-G body: push off surfaces, coast, thrust, boost, brake, throw.</summary>
@@ -50,10 +50,12 @@ namespace CoreZero
         }
 
         readonly Hand[] hands = { new Hand(), new Hand() };
+        readonly HandInput[] input = new HandInput[2];
         int anchorHand = -1;
         bool turnArmed = true;
         float boostWindow;
 
+        public bool HandBusy(int i) => hands[i].surface != null || hands[i].cell != null;
         public Surface GrabbedSurface => anchorHand < 0 ? null : hands[anchorHand].surface;
 
         public void Simulate(float dt, HandInput left, HandInput right, Surface[] surfaces, EnergyCell[] cells)
@@ -63,7 +65,8 @@ namespace CoreZero
             BoostReadyIn = Mathf.Max(0f, BoostReadyIn - dt);
             boostWindow = Mathf.Max(0f, boostWindow - dt);
 
-            var input = new[] { left, right };
+            input[0] = left;
+            input[1] = right;
             for (int i = 0; i < 2; i++)
             {
                 var hand = hands[i];

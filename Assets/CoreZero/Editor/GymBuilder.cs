@@ -155,7 +155,7 @@ namespace CoreZero.EditorTools
             return material;
         }
 
-        static Renderer BuildVignette(Transform head)
+        public static Renderer BuildVignette(Transform head)
         {
             const int sides = 48;
             float[] radii = { 0.14f, 0.3f, 1.5f };
@@ -197,7 +197,7 @@ namespace CoreZero.EditorTools
             return renderer;
         }
 
-        static Text BuildReadout(Transform head)
+        public static Text BuildReadout(Transform head)
         {
             var canvas = new GameObject("Visor Readout", typeof(Canvas)).GetComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;

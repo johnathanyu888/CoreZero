@@ -15,6 +15,7 @@ namespace CoreZero
         public PlayerRig player;
         public Surface[] surfaces;
         public EnergyCell[] cells;
+        public Defense defense; // absent in the movement gym
 
         public float MatchTime { get; private set; }
 
@@ -24,8 +25,8 @@ namespace CoreZero
         void OnEnable()
         {
             map = new InputActionMap("hands");
-            actions = new InputAction[2, 7];
-            string[] controls = { "devicePosition", "deviceRotation", "gripPressed", "primaryButton", "secondaryButton", "thumbstickClicked", "thumbstick" };
+            actions = new InputAction[2, 8];
+            string[] controls = { "devicePosition", "deviceRotation", "gripPressed", "primaryButton", "secondaryButton", "thumbstickClicked", "thumbstick", "triggerPressed" };
             for (int h = 0; h < 2; h++)
                 for (int c = 0; c < controls.Length; c++)
                     actions[h, c] = map.AddAction($"{h}{controls[c]}", InputActionType.PassThrough,
@@ -72,7 +73,9 @@ namespace CoreZero
                 thrust = actions[h, 3].ReadValue<float>() > 0.5f,
                 boost = actions[h, 4].ReadValue<float>() > 0.5f,
                 stickClick = actions[h, 5].ReadValue<float>() > 0.5f,
-                turn = actions[h, 6].ReadValue<Vector2>().x
+                turn = actions[h, 6].ReadValue<Vector2>().x,
+                stickY = actions[h, 6].ReadValue<Vector2>().y,
+                trigger = actions[h, 7].ReadValue<float>() > 0.5f
             };
         }
 
@@ -82,8 +85,10 @@ namespace CoreZero
         {
             MatchTime += dt;
             foreach (var s in surfaces) s.SetTime(MatchTime);
+            if (defense != null) defense.Step(dt, ref left, ref right);
             player.Simulate(dt, left, right, surfaces, cells);
             foreach (var cell in cells) cell.Simulate(dt, surfaces);
+            if (defense != null) defense.Render(dt);
         }
     }
 }

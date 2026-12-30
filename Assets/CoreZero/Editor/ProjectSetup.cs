@@ -32,7 +32,11 @@ namespace CoreZero.EditorTools
             var quest = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/Mobile_RPAsset.asset");
             quest.msaaSampleCount = 4;
             quest.renderScale = 1f;
-            quest.supportsHDR = false; // shortcut: no HDR/bloom until the Phase 4 look-dev pass.
+            quest.supportsHDR = false;
+            var pc = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
+            pc.supportsHDR = true;
+            pc.msaaSampleCount = 4;
+            EditorUtility.SetDirty(pc); // shortcut: no HDR/bloom until the Phase 4 look-dev pass.
             EditorUtility.SetDirty(quest);
             AssetDatabase.SaveAssets();
             Debug.Log("CoreZero project settings applied.");

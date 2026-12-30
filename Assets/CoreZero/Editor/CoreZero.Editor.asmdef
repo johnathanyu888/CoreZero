@@ -1,1 +1,17 @@
-{ "name": "CoreZero.Editor", "references": ["CoreZero", "Unity.InputSystem", "UnityEngine.UI", "Unity.XR.Management", "Unity.XR.Management.Editor", "Unity.XR.OpenXR", "Unity.XR.OpenXR.Editor", "Unity.RenderPipelines.Universal.Runtime"], "includePlatforms": ["Editor"] }
+{
+    "name": "CoreZero.Editor",
+    "references": [
+        "CoreZero",
+        "Unity.InputSystem",
+        "UnityEngine.UI",
+        "Unity.XR.Management",
+        "Unity.XR.Management.Editor",
+        "Unity.XR.OpenXR",
+        "Unity.XR.OpenXR.Editor",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}
