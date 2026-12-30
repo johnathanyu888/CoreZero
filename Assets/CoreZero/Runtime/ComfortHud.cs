@@ -1,5 +1,5 @@
+using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace CoreZero
 {
@@ -8,7 +8,7 @@ namespace CoreZero
     {
         public PlayerRig player;
         public Renderer vignette;
-        public Text readout;
+        public TMP_Text readout;
         public float fullAtAcceleration = 20f;
         [Range(0f, 1f)] public float strength = 0.85f;
 
@@ -35,7 +35,7 @@ namespace CoreZero
 
             frames++;
             fpsTime += Time.unscaledDeltaTime;
-            if (fpsTime < 0.5f) return;
+            if (fpsTime < 0.5f || readout == null) return;
             readout.text = $"{frames / fpsTime:0} FPS  {player.Velocity.magnitude:0.0} m/s  " +
                            (player.BoostReadyIn > 0f ? $"boost {player.BoostReadyIn:0.0}s" : "BOOST");
             frames = 0;

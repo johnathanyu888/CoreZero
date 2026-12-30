@@ -8,7 +8,8 @@ The game builds for Quest and Windows and plays through in automated tests. **It
 
 - **Phases 0-1 (XR, zero-G movement):** in.
 - **Phases 2-3 (tower defense):** reactor, three shifting rings, five turrets, five enemy types, Energy Cells, Flux, override levers, 12 waves and upgrade cards are in.
-- **Phase 4 (visuals, audio):** reference-based models, baked occlusion, reactor lighting and synthesised sound. No textures.
+- **Phase 4 (visuals, audio):** reference-based models, baked occlusion, two-tone station lighting with shot and explosion lights, synthesised sound.
+- **Interface:** title, pause, settings, controls and results menus; icons; animated holographic panels. Fonts: Orbitron and Rajdhani (SIL OFL, licences in `Assets/CoreZero/Resources/Fonts`).
 - **Phase 5 (co-op):** not started.
 
 ## Controls
@@ -24,7 +25,8 @@ The game builds for Quest and Windows and plays through in automated tests. **It
 | Build: open the palette, grab a pod with the right hand, throw it at a ring socket | Left stick up, then Grip |
 | Overdrive a turret, mend the core or crack armour | Throw an Energy Cell at it |
 | Pull a Leech off a turret; pull a lever to brake a ring or start the next wave; take an upgrade card | Grip |
-| Restart after a win or loss | Both triggers |
+| Pause menu | Left menu button (or hold the left stick down) |
+| Use a menu | Point and pull the trigger |
 
 ## Run
 
@@ -44,4 +46,4 @@ Tests: Window > General > Test Runner > EditMode.
 - Sound is synthesised and uses Unity's 3D panning, without HRTF. It has not been checked by ear.
 - Energy Cells restore the reactor directly; there are no separate shield pylons.
 - Simplified: enemy and effect views are pooled, but the combat loop is not allocation-free, and enemy steering is not Burst-jobified.
-- Not built: co-op, 6-DOF pitch/roll option, bulkhead shutters, turret unfold animation, haptics, turret low-health alarm, dust motes, reflection probes, trim-sheet/ORM and detail-normal textures.
+- Not built: co-op, 6-DOF pitch/roll option, bulkhead shutters, haptics, turret low-health alarm, reflection probes (reflections are computed in the shader), trim-sheet/ORM and detail-normal textures.

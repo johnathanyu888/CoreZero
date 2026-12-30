@@ -46,3 +46,16 @@ References are written descriptions found by web search; nobody has compared the
 | Reactor hum | https://electrical-engineering-portal.com/sources-of-sound-in-transformers | Twice mains frequency (120 Hz) and even harmonics |
 
 **Unsourced** (no usable reference found, placeholders): alarm and breach klaxons, ring-shift groan, hurt thump, pickup and deploy cues.
+
+## Interface, motion and lighting
+
+Traits only; no reference art is copied. Images were viewed in a web image search, not saved.
+
+| Item | Reference search | Traits used |
+|---|---|---|
+| Panel frame, buttons | "sci-fi game menu UI chamfered panels", "Sci-fi Game Ui buttons and frames" (Freepik sheet) | Two opposite corners cut at 45°, dark translucent body, bright thin border, soft outer glow, short accent bar, header rule |
+| Title, pause, settings | same searches | Centred vertical button stack, icon left of label, big spaced-capital title |
+| Icons | "sci-fi line icon set ... game icons" | Flat single-colour geometry inside a hexagon badge |
+| Fonts | Orbitron (titles) and Rajdhani SemiBold (body), Google Fonts, OFL; licences beside the files | |
+| Menu motion | hologram panels in the searches above | Unfold from a horizontal line with a small overshoot, staggered buttons, hover grows and brightens |
+| Arena lighting | "Echo Arena VR gameplay screenshot arena lighting" | Warm orange half against cool blue half, neon trim, coloured bounce, soft haze round bright sources |

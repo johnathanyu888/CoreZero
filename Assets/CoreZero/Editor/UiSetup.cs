@@ -1,0 +1,51 @@
+using System.IO;
+using System.Linq;
+using TMPro;
+using UnityEditor;
+using UnityEngine;
+
+namespace CoreZero.EditorTools
+{
+    /// <summary>Text resources: TextMeshPro essentials, static SDF fonts and the menu materials.</summary>
+    public static class UiSetup
+    {
+        const string Fonts = "Assets/CoreZero/Resources/Fonts", UiFolder = "Assets/CoreZero/Resources/UI";
+
+        /// <summary>Batch mode: run without -quit; package import finishes after the method returns.</summary>
+        public static void ImportTextEssentials()
+        {
+            AssetDatabase.importPackageCompleted += _ => EditorApplication.Exit(0);
+            AssetDatabase.importPackageFailed += (_, error) => { Debug.LogError(error); EditorApplication.Exit(1); };
+            AssetDatabase.ImportPackage(Path.GetFullPath("Packages/com.unity.ugui/Package Resources/TMP Essential Resources.unitypackage"), false);
+        }
+
+        public static void Build()
+        {
+            Directory.CreateDirectory(UiFolder);
+            AssetDatabase.Refresh();
+            Font("Orbitron", "Orbitron.ttf");
+            Font("Rajdhani", "Rajdhani-SemiBold.ttf");
+            string path = UiFolder + "/Panel.mat";
+            if (AssetDatabase.LoadAssetAtPath<Material>(path) == null)
+                AssetDatabase.CreateAsset(new Material(Shader.Find("CoreZero/Panel")), path);
+            AssetDatabase.SaveAssets();
+            Debug.Log("CoreZero UI resources ready.");
+        }
+
+        static void Font(string name, string file)
+        {
+            string path = $"{Fonts}/{name} SDF.asset";
+            if (AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(path) != null) return;
+            var asset = TMP_FontAsset.CreateFontAsset(AssetDatabase.LoadAssetAtPath<Font>($"{Fonts}/{file}"));
+            string ascii = new string(Enumerable.Range(32, 95).Select(c => (char)c).ToArray()) + "°×•";
+            asset.TryAddCharacters(ascii, out _);
+            asset.atlasPopulationMode = AtlasPopulationMode.Static;
+            AssetDatabase.CreateAsset(asset, path);
+            asset.material.name = name + " Material";
+            AssetDatabase.AddObjectToAsset(asset.material, asset);
+            foreach (var atlas in asset.atlasTextures) AssetDatabase.AddObjectToAsset(atlas, asset);
+            var overlay = new Material(asset.material) { shader = Shader.Find("TextMeshPro/Mobile/Distance Field Overlay") };
+            AssetDatabase.CreateAsset(overlay, $"{Fonts}/{name} Overlay.mat");
+        }
+    }
+}

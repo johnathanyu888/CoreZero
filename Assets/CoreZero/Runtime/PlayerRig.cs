@@ -8,7 +8,7 @@ namespace CoreZero
     {
         public Vector3 position;
         public Quaternion rotation;
-        public bool grip, thrust, boost, stickClick, trigger;
+        public bool grip, thrust, boost, stickClick, trigger, menu;
         public float turn, stickY;
     }
 
@@ -109,6 +109,24 @@ namespace CoreZero
             // Placed after the body has moved, or a held cell trails the hand at speed.
             for (int i = 0; i < 2; i++)
                 if (hands[i].cell != null) hands[i].cell.transform.position = transform.TransformPoint(input[i].position);
+        }
+
+        /// <summary>Paused: let go of everything and only keep the gloves following the controllers.</summary>
+        public void Pose(HandInput left, HandInput right)
+        {
+            anchorHand = -1;
+            input[0] = left;
+            input[1] = right;
+            for (int i = 0; i < 2; i++)
+            {
+                var hand = hands[i];
+                if (hand.cell != null) { hand.cell.held = false; hand.cell.velocity = Vector3.zero; hand.cell = null; }
+                hand.surface = null;
+                hand.wasGrip = false;
+                hand.seen = false; // no velocity spike on resume
+                hand.motion.Clear();
+                if (handVisuals[i] != null) handVisuals[i].SetLocalPositionAndRotation(input[i].position, input[i].rotation);
+            }
         }
 
         void Grab(int i, Vector3 world, Surface[] surfaces, EnergyCell[] cells)

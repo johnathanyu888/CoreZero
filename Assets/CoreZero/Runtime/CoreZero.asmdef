@@ -1,1 +1,11 @@
-{ "name": "CoreZero", "rootNamespace": "CoreZero", "references": ["Unity.InputSystem", "UnityEngine.UI", "Unity.XR.MetaOpenXR"], "autoReferenced": true }
+{
+    "name": "CoreZero",
+    "rootNamespace": "CoreZero",
+    "references": [
+        "Unity.InputSystem",
+        "UnityEngine.UI",
+        "Unity.XR.MetaOpenXR",
+        "Unity.TextMeshPro"
+    ],
+    "autoReferenced": true
+}

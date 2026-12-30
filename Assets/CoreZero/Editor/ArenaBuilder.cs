@@ -36,6 +36,10 @@ namespace CoreZero.EditorTools
             AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<BakedMeshes>(), Meshes);
             baked.Clear();
             hull = Material("Hull", "CoreZero/Hull");
+            var gloves = Material("Gloves", "CoreZero/Hull");
+            gloves.renderQueue = 4100;
+            var soft = Material("Soft", "CoreZero/Glow");
+            soft.SetFloat("_Round", 1f);
             var glow = Material("Glow", "CoreZero/Glow");
 
             var sun = new GameObject("Key Light").AddComponent<Light>();
@@ -138,7 +142,12 @@ namespace CoreZero.EditorTools
             {
                 var hand = new GameObject(i == 0 ? "Left Hand" : "Right Hand").transform;
                 hand.SetParent(rig.transform, false);
-                Model(i == 0 ? "GloveLeft" : "GloveRight", hand);
+                // Gloves draw after the menus, so a hand is never hidden behind a panel.
+                foreach (var renderer in Model(i == 0 ? "GloveLeft" : "GloveRight", hand).GetComponentsInChildren<MeshRenderer>())
+                {
+                    renderer.sharedMaterial = gloves;
+                    renderer.sortingOrder = 10;
+                }
                 rig.handVisuals[i] = hand;
             }
 
@@ -146,8 +155,7 @@ namespace CoreZero.EditorTools
             hud.player = rig;
             hud.vignette = GymBuilder.BuildVignette(camera.transform);
             hud.readout = GymBuilder.BuildReadout(camera.transform);
-            var panel = hud.readout.GetComponentInParent<Canvas>().transform;
-            panel.localPosition += Vector3.down * 0.22f; // clear of the build palette
+            hud.readout.transform.localPosition += Vector3.down * 0.22f; // clear of the build palette
 
             var templates = new GameObject("Templates").transform;
             GameObject Template(string name)
@@ -166,6 +174,7 @@ namespace CoreZero.EditorTools
             view.podModel = Template("SeedPod");
             view.levers = levers;
             view.glow = glow;
+            view.soft = soft;
             view.leftHand = rig.handVisuals[0];
             view.head = camera.transform;
 

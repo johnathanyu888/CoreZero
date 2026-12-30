@@ -25,8 +25,8 @@ namespace CoreZero
         void OnEnable()
         {
             map = new InputActionMap("hands");
-            actions = new InputAction[2, 9];
-            string[] controls = { "devicePosition", "deviceRotation", "gripPressed", "primaryButton", "secondaryButton", "thumbstickClicked", "thumbstick", "triggerPressed", "pointerRotation" };
+            actions = new InputAction[2, 10];
+            string[] controls = { "devicePosition", "deviceRotation", "gripPressed", "primaryButton", "secondaryButton", "thumbstickClicked", "thumbstick", "triggerPressed", "pointerRotation", "menu" };
             for (int h = 0; h < 2; h++)
                 for (int c = 0; c < controls.Length; c++)
                     actions[h, c] = map.AddAction($"{h}{controls[c]}", InputActionType.PassThrough,
@@ -77,7 +77,8 @@ namespace CoreZero
                 stickClick = actions[h, 5].ReadValue<float>() > 0.5f,
                 turn = actions[h, 6].ReadValue<Vector2>().x,
                 stickY = actions[h, 6].ReadValue<Vector2>().y,
-                trigger = actions[h, 7].ReadValue<float>() > 0.5f
+                trigger = actions[h, 7].ReadValue<float>() > 0.5f,
+                menu = actions[h, 9].ReadValue<float>() > 0.5f
             };
         }
 
@@ -85,6 +86,11 @@ namespace CoreZero
 
         public void Step(float dt, HandInput left, HandInput right)
         {
+            if (defense != null && defense.Paused(dt, ref left, ref right))
+            {
+                player.Pose(left, right);
+                return;
+            }
             MatchTime += dt;
             foreach (var s in surfaces) s.SetTime(MatchTime);
             if (defense != null) defense.Step(dt, ref left, ref right);

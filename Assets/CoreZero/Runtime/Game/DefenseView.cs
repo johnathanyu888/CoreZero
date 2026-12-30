@@ -1,6 +1,6 @@
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace CoreZero
 {
@@ -12,7 +12,7 @@ namespace CoreZero
         public GameObject[] enemyModels;  // indexed by EnemyKind
         public GameObject fluxModel, podModel;
         public Transform[] levers;
-        public Material glow;
+        public Material glow, soft;
         public Transform leftHand, head;
 
         public Transform[] PaletteSlots { get; private set; }
@@ -37,15 +37,27 @@ namespace CoreZero
         ParticleSystem dots;
         readonly LineRenderer[] radarRings = new LineRenderer[3];
         readonly Transform[] cards = new Transform[3];
-        readonly Text[] cardText = new Text[3];
+        readonly TextMeshPro[] cardText = new TextMeshPro[3];
+        readonly Transform[] cardIcons = new Transform[3];
+        readonly Dictionary<object, float> born = new Dictionary<object, float>();
+        Transform wave, waveContent, coreBar;
+        TextMeshPro waveText;
+        float waveAge = 99f, cardAge, cardExit, paletteAge;
+        int pickedCard;
+        bool warned;
+        static readonly int FxPositions = Shader.PropertyToID("_FxPos"), FxColours = Shader.PropertyToID("_FxColor");
+        readonly Vector4[] lightAt = new Vector4[4], lightColour = new Vector4[4], lightShown = new Vector4[4];
+        readonly float[] lightLife = new float[4];
+        ParticleSystem halo;
+        readonly ParticleSystem.Particle[] haloParticle = new ParticleSystem.Particle[1];
         readonly float[] leverAngle = new float[3];
         ParticleSystem sparks;
         Transform radar, palette;
-        Text status, banner;
+        TextMeshPro status;
         Phase lastPhase;
         GameAudio sound;
         Vector3 cardAnchor;
-        readonly Text[] slotTags = new Text[5];
+        readonly TextMeshPro[] slotTags = new TextMeshPro[5];
         (Phase, int, int, int, int) shownStatus;
         (int, int) shownPalette = (-1, -1);
         float hurt;
@@ -58,6 +70,7 @@ namespace CoreZero
             sim = owner.Sim;
 
             sparks = BuildSparks();
+            BuildAtmosphere();
             sound = new GameAudio(transform);
 
             radar = new GameObject("Wrist Holo-Sphere").transform;
@@ -66,9 +79,12 @@ namespace CoreZero
             for (int i = 0; i < 3; i++)
                 radarRings[i] = Draw.Circle(radar, glow, 0.09f * sim.Rings[i].radius / Balance.ShellRadius, 0.0012f, new Color(0.6f, 0.9f, 1f, 0.7f), Quaternion.identity);
             dots = BuildDots();
-            status = Draw.Label(radar, new Vector2(520f, 220f), 34, White);
-            status.transform.parent.localPosition = new Vector3(0f, 0.135f, 0f);
-            status.transform.parent.localScale = Vector3.one * 0.0005f;
+            var wrist = Ui.Node("Wrist Panel", radar, new Vector3(0f, 0.15f, 0f));
+            Ui.Panel(wrist, new Vector2(0.21f, 0.085f), Ui.Cyan, 0.016f);
+            status = Draw.Label(wrist, 0.019f, White, overlay: true);
+            status.transform.localPosition = new Vector3(0f, 0.008f, -0.002f);
+            Ui.Bar(wrist, new Vector2(0.17f, 0.006f), new Color(1f, 1f, 1f, 0.15f), new Vector3(-0.085f, -0.029f, -0.001f), 1);
+            coreBar = Ui.Bar(wrist, new Vector2(0.17f, 0.006f), Color.white, new Vector3(-0.085f, -0.029f, -0.002f), 2);
 
             palette = new GameObject("Build Palette").transform;
             palette.SetParent(transform, false);
@@ -83,32 +99,34 @@ namespace CoreZero
                 mini.SetActive(true);
                 mini.transform.localPosition = Vector3.down * 0.04f;
                 mini.transform.localScale = Vector3.one * 0.06f;
-                var tag = Draw.Label(slot, new Vector2(240f, 80f), 26, White);
-                tag.transform.parent.localPosition = Vector3.down * 0.075f;
-                tag.transform.parent.localScale = Vector3.one * 0.0004f;
-                slotTags[k] = tag;
+                var tag = Ui.Node("tag", slot, new Vector3(0f, -0.09f, 0f));
+                Ui.Panel(tag, new Vector2(0.1f, 0.058f), Ui.Cyan, 0.012f);
+                Ui.Draw(tag, (Icon)k, 0.022f, Ui.Cyan, new Vector3(-0.033f, -0.009f, -0.001f));
+                slotTags[k] = Draw.Label(tag, 0.0135f, White, overlay: true);
+                slotTags[k].transform.localPosition = new Vector3(0.006f, 0f, -0.002f);
                 PaletteSlots[k] = slot;
             }
             palette.gameObject.SetActive(false);
 
             for (int i = 0; i < 3; i++)
             {
-                // Holo cards: thin framed translucent panels.
-                var card = new GameObject("Holo Card").transform;
-                card.SetParent(transform, false);
-                var frame = Draw.Line(card, glow, 0.006f, 4, true);
-                frame.SetPositions(new[] { new Vector3(-0.16f, -0.2f), new Vector3(0.16f, -0.2f), new Vector3(0.16f, 0.2f), new Vector3(-0.16f, 0.2f) });
-                Draw.Tint(frame, Cyan);
-                var fill = Draw.Line(card, glow, 0.4f);
-                fill.SetPositions(new[] { new Vector3(-0.16f, 0f, 0.005f), new Vector3(0.16f, 0f, 0.005f) });
-                Draw.Tint(fill, new Color(0f, 0.6f, 0.8f, 0.12f));
-                cardText[i] = Draw.Label(card, new Vector2(290f, 380f), 34, White);
-                cardText[i].transform.parent.localPosition = new Vector3(0f, 0f, -0.006f);
+                var card = Ui.Node("Holo Card", transform);
+                Ui.Panel(card, new Vector2(0.31f, 0.4f), Ui.Cyan, 0.045f);
+                Ui.Bar(card, new Vector2(0.22f, 0.003f), Ui.Cyan, new Vector3(-0.11f, 0.01f, -0.002f), 1);
+                cardText[i] = Draw.Label(card, 0.03f, White, overlay: true, width: 0.26f);
+                cardText[i].transform.localPosition = new Vector3(0f, -0.085f, -0.003f);
                 card.gameObject.SetActive(false);
                 cards[i] = card;
             }
 
-            banner = Draw.Label(transform, new Vector2(1400f, 300f), 90, White);
+            wave = Ui.Node("Wave Banner", transform);
+            waveContent = Ui.Node("content", wave);
+            Ui.Panel(waveContent, new Vector2(0.56f, 0.11f), Ui.Orange, 0.035f);
+            Ui.Draw(waveContent, Icon.Warning, 0.055f, Ui.Orange, new Vector3(-0.21f, 0f, -0.002f));
+            waveText = Draw.Label(waveContent, 0.045f, White, title: true, overlay: true);
+            waveText.transform.localPosition = new Vector3(0.03f, 0f, -0.003f);
+            wave.gameObject.SetActive(false);
+
             for (int i = 0; i < sim.Rings.Length; i++) ghosts.Add(Draw.Circle(transform, glow, sim.Rings[i].radius, 0.12f, new Color(1f, 0.55f, 0.05f, 0.5f), Quaternion.identity, 96));
             lastPhase = sim.Phase;
         }
@@ -138,12 +156,81 @@ namespace CoreZero
                              new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
             colour.color = gradient;
             var renderer = go.GetComponent<ParticleSystemRenderer>();
-            renderer.sharedMaterial = glow;
+            renderer.sharedMaterial = soft;
             renderer.renderMode = ParticleSystemRenderMode.Stretch; // thin radial streaks
             renderer.velocityScale = 0.06f;
             renderer.lengthScale = 2f;
             system.Play();
             return system;
+        }
+
+        /// <summary>Drifting motes (depth and speed cues) and a soft haze round the reactor; no post effects needed.</summary>
+        void BuildAtmosphere()
+        {
+            ParticleSystem Still(string name, int count)
+            {
+                var go = new GameObject(name);
+                go.transform.SetParent(transform, false);
+                var system = go.AddComponent<ParticleSystem>();
+                system.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                var main = system.main;
+                main.playOnAwake = false;
+                main.simulationSpace = ParticleSystemSimulationSpace.World;
+                main.maxParticles = count;
+                main.startSpeed = 0f;
+                var emission = system.emission;
+                emission.enabled = false;
+                var renderer = go.GetComponent<ParticleSystemRenderer>();
+                renderer.sharedMaterial = soft;
+                renderer.maxParticleSize = 3f; // the halo must not be clamped when close
+                return system;
+            }
+
+            var motes = Still("Motes", 450);
+            var random = new System.Random(11);
+            var particles = new ParticleSystem.Particle[450];
+            for (int i = 0; i < particles.Length; i++)
+            {
+                float Next() => (float)random.NextDouble() * 2f - 1f;
+                var direction = new Vector3(Next(), Next(), Next()).normalized;
+                particles[i].position = direction * Mathf.Lerp(5f, Balance.ShellRadius - 1f, (float)random.NextDouble());
+                particles[i].velocity = new Vector3(Next(), Next(), Next()) * 0.08f;
+                particles[i].startSize = 0.025f + 0.04f * (float)random.NextDouble();
+                particles[i].startColor = new Color(0.6f, 0.85f, 1f, 0.5f);
+                particles[i].remainingLifetime = particles[i].startLifetime = 36000f;
+            }
+            motes.SetParticles(particles, particles.Length);
+            motes.Play();
+            halo = Still("Core Halo", 1);
+            Halo(Cyan);
+        }
+
+        void Halo(Color colour)
+        {
+            haloParticle[0].startSize = 17f;
+            haloParticle[0].startColor = new Color(colour.r, colour.g, colour.b, 0.22f);
+            haloParticle[0].remainingLifetime = haloParticle[0].startLifetime = 100f;
+            halo.SetParticles(haloParticle, 1);
+        }
+
+        void Flash(Vector3 at, Color colour, float reach, float seconds)
+        {
+            int slot = 0;
+            for (int i = 1; i < 4; i++) if (lightLife[i] < lightLife[slot]) slot = i;
+            lightAt[slot] = new Vector4(at.x, at.y, at.z, reach);
+            lightColour[slot] = (Vector4)colour.linear;
+            lightLife[slot] = seconds;
+        }
+
+        void Lights(float dt)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                lightLife[i] = Mathf.Max(0f, lightLife[i] - dt);
+                lightShown[i] = lightColour[i] * (lightLife[i] * 12f > 3f ? 3f : lightLife[i] * 12f);
+            }
+            Shader.SetGlobalVectorArray(FxPositions, lightAt);
+            Shader.SetGlobalVectorArray(FxColours, lightShown);
         }
 
         public void Render(float dt)
@@ -158,13 +245,14 @@ namespace CoreZero
 
             Events();
             Effects(dt);
+            Lights(dt);
             Projectiles();
             Telegraphs(dt);
             CoreLight(dt);
             Radar();
-            Palette();
-            Cards();
-            Banner();
+            Palette(dt);
+            Cards(dt);
+            WaveBanner(dt);
             lastPhase = sim.Phase;
         }
 
@@ -193,6 +281,9 @@ namespace CoreZero
             foreach (var t in sim.Turrets)
             {
                 var go = Get(t, turretModels[(int)t.Kind]);
+                born.TryGetValue(t, out float age);
+                born[t] = age += dt;
+                go.transform.localScale = Vector3.one * (age < 0.5f ? Ui.Back(age * 2f) : 1f); // unfold on deploy
                 Vector3 up = sim.SocketUp(t.Socket);
                 Vector3 tangent = Vector3.Cross(up, sim.SocketPosition(t.Socket) - sim.Rings[t.Ring].transform.position).normalized;
                 go.transform.SetPositionAndRotation(sim.SocketPosition(t.Socket) + up * 0.12f, Quaternion.LookRotation(tangent, up));
@@ -314,11 +405,12 @@ namespace CoreZero
                 sound.Play(fx);
                 switch (fx.Kind)
                 {
-                    case FxKind.Tracer: Segment(fx.From, fx.To, Spark, 0.035f, 0.07f, 0.05f); Burst(fx.To, 2); break;
-                    case FxKind.Arc: Arc(fx.From, fx.To, Violet, 0.05f); break;
-                    case FxKind.Beam: Segment(fx.From, fx.To, Cyan, 0.14f, 0.18f, 0.6f); break;
-                    case FxKind.Burst: Burst(fx.From, 40); break;
-                    case FxKind.Deploy: Burst(fx.From, 24); break;
+                    case FxKind.Tracer: Segment(fx.From, fx.To, Spark, 0.035f, 0.07f, 0.05f); Burst(fx.To, 2); Flash(fx.From, Spark, 3f, 0.08f); break;
+                    case FxKind.Bolt: Flash(fx.From, Cyan, 3f, 0.1f); break;
+                    case FxKind.Arc: Arc(fx.From, fx.To, Violet, 0.05f); Flash(fx.To, Violet, 6f, 0.12f); break;
+                    case FxKind.Beam: Segment(fx.From, fx.To, Cyan, 0.14f, 0.18f, 0.6f); Flash(fx.From, Cyan, 9f, 0.25f); break;
+                    case FxKind.Burst: Burst(fx.From, 40); Flash(fx.From, Spark, 9f, 0.4f); break;
+                    case FxKind.Deploy: Burst(fx.From, 24); Flash(fx.From, Cyan, 6f, 0.5f); break;
                     case FxKind.Pickup: Burst(fx.From, 6); break;
                     case FxKind.Hurt: hurt = 0.4f; break;
                 }
@@ -393,6 +485,7 @@ namespace CoreZero
             if (health <= 0.3f) colour *= 0.7f + 0.5f * Mathf.Abs(Mathf.Sin(sim.Time * 4f));
             if (hurt > 0f) colour = Color.Lerp(colour, Crimson, hurt * 2f);
             Shader.SetGlobalColor(CoreColour, colour * 0.9f);
+            Halo(colour);
         }
 
         // ---------------------------------------------------------------- wrist, palette, cards
@@ -420,7 +513,7 @@ namespace CoreZero
             main.startSpeed = 0f;
             var emission = system.emission;
             emission.enabled = false;
-            go.GetComponent<ParticleSystemRenderer>().sharedMaterial = glow;
+            go.GetComponent<ParticleSystemRenderer>().sharedMaterial = soft;
             return system;
         }
 
@@ -440,10 +533,13 @@ namespace CoreZero
             dots.SetParticles(blips, Mathf.Min(n, blips.Length));
             status.transform.parent.rotation = Quaternion.LookRotation(status.transform.position - head.position);
 
+            float health = sim.Reactor / sim.ReactorMax;
+            coreBar.localScale = new Vector3(Mathf.Max(0.001f, health), 1f, 1f);
             var now = (sim.Phase, sim.Wave, Mathf.CeilToInt(sim.Phase == Phase.Combat ? sim.ShiftWarning : sim.PhaseTime),
-                       sim.Flux, Mathf.RoundToInt(100f * sim.Reactor / sim.ReactorMax));
+                       sim.Flux, Mathf.RoundToInt(100f * health));
             if (now.Equals(shownStatus)) return; // rebuild the text only when it changes
             shownStatus = now;
+            Ui.Paint(coreBar.GetComponent<MeshFilter>().sharedMesh, health > 0.6f ? Cyan : health > 0.3f ? Amber : Crimson);
             string line = sim.Phase switch
             {
                 Phase.Briefing => $"WAVE {sim.Wave} IN {now.Item3}s",
@@ -453,27 +549,34 @@ namespace CoreZero
                 Phase.Won => "CORE SECURED",
                 _ => "CORE LOST",
             };
-            status.text = $"{line}\nFLUX {sim.Flux}   CORE {now.Item5}%";
+            status.text = $"{line}\n<color=#FFB020>FLUX {sim.Flux}</color>   CORE {now.Item5}%";
         }
 
-        void Palette()
+        void Palette(float dt)
         {
             palette.gameObject.SetActive(defense.PaletteOpen);
-            radar.gameObject.SetActive(!defense.PaletteOpen); // they share the space over the wrist
+            radar.gameObject.SetActive(!defense.PaletteOpen && sim.Phase != Phase.Draft); // neither may cover the other
+            paletteAge = defense.PaletteOpen ? paletteAge + dt : 0f;
             if (!defense.PaletteOpen) return;
             Vector3 flat = Vector3.ProjectOnPlane(leftHand.position - head.position, Vector3.up);
             palette.SetPositionAndRotation(leftHand.position, Quaternion.LookRotation(flat.sqrMagnitude > 0.001f ? flat : Vector3.forward));
+            for (int k = 0; k < PaletteSlots.Length; k++)
+                PaletteSlots[k].localScale = Vector3.one * Ui.Back((paletteAge - k * 0.04f) * 5f); // fan out
             var now = (sim.Flux, sim.Mods.Count);
             if (now.Equals(shownPalette)) return;
             shownPalette = now;
+            string[] names = { "REPEATER", "ARC", "RAIL", "AEGIS", "SIPHON" };
             for (int k = 0; k < slotTags.Length; k++)
             {
-                slotTags[k].text = $"{Balance.Turrets[k].Name}\n{sim.Cost((TurretKind)k)}";
-                slotTags[k].color = sim.Flux >= sim.Cost((TurretKind)k) ? White : new Color(1f, 0.3f, 0.35f);
+                bool affordable = sim.Flux >= sim.Cost((TurretKind)k);
+                slotTags[k].text = $"{names[k]}\n{sim.Cost((TurretKind)k)}";
+                slotTags[k].color = affordable ? White : new Color(1f, 0.3f, 0.35f);
             }
         }
 
-        void Cards()
+        public void CardPicked(int index) => pickedCard = index;
+
+        void Cards(float dt)
         {
             bool on = sim.Phase == Phase.Draft;
             if (on && lastPhase != Phase.Draft)
@@ -483,18 +586,56 @@ namespace CoreZero
                 if (forward == Vector3.zero) forward = Vector3.forward;
                 var facing = Quaternion.LookRotation(forward);
                 cardAnchor = defense.player.transform.position;
+                cardAge = 0f;
                 for (int i = 0; i < 3; i++)
                 {
                     cards[i].SetPositionAndRotation(head.position + facing * new Vector3((i - 1) * 0.36f, -0.12f, 0.55f), facing * Quaternion.Euler(0f, (i - 1) * 22f, 0f));
                     cardText[i].text = Balance.ModText[(int)sim.Offer[i]];
+                    if (cardIcons[i] != null) Destroy(cardIcons[i].gameObject);
+                    cardIcons[i] = Ui.Draw(cards[i], Icon.Chain + (int)sim.Offer[i], 0.11f, Ui.Cyan, new Vector3(0f, 0.095f, -0.002f), badge: true);
                 }
             }
+            cardAge += dt;
+            cardExit = on ? 0.4f : cardExit - dt;
             Vector3 drift = defense.player.transform.position - cardAnchor;
             cardAnchor += drift;
-            foreach (var card in cards)
+            for (int i = 0; i < 3; i++)
             {
-                card.position += drift;
-                card.gameObject.SetActive(on);
+                cards[i].position += drift;
+                cards[i].gameObject.SetActive(on || cardExit > 0f);
+                // Deal in one after another; on a pick the chosen card swells and the rest fold away.
+                cards[i].localScale = on ? Ui.Unfold((cardAge - i * 0.1f) * 2.5f)
+                    : Vector3.one * Mathf.Clamp01(cardExit / 0.4f) * (i == pickedCard ? 1.25f : 0.6f);
+            }
+        }
+
+        void WaveBanner(float dt)
+        {
+            bool shift = sim.ShiftWarning > 0f;
+            if ((sim.Phase == Phase.Combat && lastPhase != Phase.Combat) || (shift && !warned))
+            {
+                waveText.text = shift ? "RING SHIFT" : $"WAVE {sim.Wave}";
+                waveAge = 0f;
+            }
+            warned = shift;
+            waveAge += dt;
+            wave.gameObject.SetActive(waveAge < 2.6f);
+            if (waveAge >= 2.6f) return;
+            Vector3 forward = head.forward;
+            wave.position = Vector3.Lerp(wave.position, head.position + forward * 1.4f + head.up * 0.3f, waveAge == dt ? 1f : 1f - Mathf.Exp(-5f * dt));
+            wave.rotation = Quaternion.LookRotation(wave.position - head.position, head.up);
+            waveContent.localScale = Ui.Unfold(Mathf.Min(waveAge * 3f, (2.6f - waveAge) * 3f));
+        }
+
+        /// <summary>Wrist and world UI give way to the menus.</summary>
+        public void SetHud(bool on)
+        {
+            radar.gameObject.SetActive(on);
+            if (!on)
+            {
+                palette.gameObject.SetActive(false);
+                wave.gameObject.SetActive(false);
+                foreach (var card in cards) card.gameObject.SetActive(false);
             }
         }
 
@@ -505,15 +646,5 @@ namespace CoreZero
             return -1;
         }
 
-        void Banner()
-        {
-            bool end = sim.Phase == Phase.Won || sim.Phase == Phase.Lost;
-            banner.text = end ? (sim.Phase == Phase.Won ? "CORE SECURED" : "CORE LOST") + "\npull both triggers to restart" : "";
-            if (!end) return;
-            banner.color = sim.Phase == Phase.Won ? Cyan : White; // red on a red-lit arena is unreadable
-            var t = banner.transform.parent;
-            t.position = head.position + head.forward * 2f;
-            t.rotation = Quaternion.LookRotation(head.forward);
-        }
     }
 }

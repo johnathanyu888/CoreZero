@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.SceneManagement;
-using UnityEngine.UI;
 
 namespace CoreZero
 {
@@ -17,6 +15,7 @@ namespace CoreZero
         public int seed; // 0 = a new run each time
 
         public Sim Sim { get; private set; }
+        public Menu Menu { get; private set; }
         public float Amplified { get; private set; }
         public bool PaletteOpen { get; private set; }
         public Transform[] PaletteSlots { get; private set; }
@@ -32,12 +31,28 @@ namespace CoreZero
 
         void Awake() => Initialise();
 
+        void Start() => Menu.Boot();
+
+        public bool Paused(float dt, ref HandInput left, ref HandInput right)
+        {
+            Initialise();
+            if (!Menu.Step(dt, ref left, ref right)) return false;
+            for (int i = 0; i < 2; i++)
+            {
+                motion[i].Clear();
+                previous[i] = (i == 0 ? left : right).position;
+                wasGrip[i] = claimed[i] = false;
+            }
+            return true;
+        }
+
         public void Initialise()
         {
             if (Sim != null) return;
             Sim = new Sim(rings, seed != 0 ? seed : System.Environment.TickCount);
             view.Initialise(this);
             PaletteSlots = view.PaletteSlots;
+            Menu = new Menu(this, view.glow);
         }
 
         public void Step(float dt, ref HandInput left, ref HandInput right)
@@ -49,7 +64,7 @@ namespace CoreZero
             Cells(dt);
             Movement();
             Sim.Step(dt, player.head.position);
-            End(dt, left, right);
+            End(dt);
         }
 
         /// <summary>Drawn after the player has moved, so wrist UI does not trail the hands.</summary>
@@ -108,7 +123,7 @@ namespace CoreZero
             if (Sim.Phase == Phase.Draft)
             {
                 int card = view.CardAt(world);
-                if (card >= 0) { Sim.ChooseMod(card); return true; }
+                if (card >= 0) { view.CardPicked(card); Sim.ChooseMod(card); return true; }
             }
             if (i == 1 && PaletteOpen)
                 for (int k = 0; k < PaletteSlots.Length; k++)
@@ -218,12 +233,14 @@ namespace CoreZero
                     Sim.DamageEnemy(e, 999f, player.head.position, piercing: true);
         }
 
-        void End(float dt, HandInput left, HandInput right)
+        void End(float dt)
         {
             if (Sim.Phase != Phase.Won && Sim.Phase != Phase.Lost) return;
+            if (endTime < 0f) return; // shown once
             endTime += dt;
-            if (endTime > 3f && left.trigger && right.trigger)
-                SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+            if (endTime < 2f) return;
+            endTime = -1f;
+            Menu.Show(Screen.Results);
         }
     }
 }

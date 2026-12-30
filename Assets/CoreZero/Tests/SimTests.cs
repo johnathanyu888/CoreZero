@@ -250,6 +250,54 @@ namespace CoreZero.Tests
         }
 
         [Test]
+        public void MenuFreezesTheGameAndPointingClicksIt()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/CoreZero/Scenes/Arena.unity");
+            var match = Object.FindFirstObjectByType<Match>();
+            var defense = match.defense;
+            defense.seed = 5;
+            var idle = new HandInput { rotation = Quaternion.identity, position = new Vector3(0.3f, -0.2f, 0.3f) };
+            match.Step(Dt, idle, idle);
+
+            var menuButton = idle;
+            menuButton.menu = true;
+            match.Step(Dt, menuButton, idle);
+            Assert.IsTrue(defense.Menu.Open);
+            float time = match.MatchTime, phaseTime = defense.Sim.PhaseTime;
+            for (int i = 0; i < 45; i++) match.Step(Dt, idle, idle);
+            Assert.AreEqual((time, phaseTime), (match.MatchTime, defense.Sim.PhaseTime));
+
+            HandInput AimAt(string id, bool trigger)
+            {
+                Vector3 from = idle.position;
+                Vector3 to = match.player.transform.InverseTransformPoint(defense.Menu.ButtonPosition(id));
+                return new HandInput { position = from, rotation = Quaternion.LookRotation(to - from), trigger = trigger };
+            }
+            void Click(string id)
+            {
+                match.Step(Dt, idle, AimAt(id, false));
+                match.Step(Dt, idle, AimAt(id, true));
+            }
+
+            Click("Settings");
+            Assert.AreEqual(Screen.Settings, defense.Menu.Current);
+            for (int i = 0; i < 45; i++) match.Step(Dt, idle, idle);
+            Click("Back");
+            Assert.AreEqual(Screen.Pause, defense.Menu.Current);
+            for (int i = 0; i < 45; i++) match.Step(Dt, idle, idle);
+
+            Vector3 at = match.player.transform.position;
+            Click("Resume");
+            Assert.IsFalse(defense.Menu.Open);
+            var held = idle;
+            held.trigger = true;
+            for (int i = 0; i < 10; i++) match.Step(Dt, idle, held);
+            Assert.AreEqual(0, defense.Sim.Projectiles.Count, "the click that resumed must not fire");
+            Assert.Less(Vector3.Distance(at, match.player.transform.position), 0.01f);
+            Assert.Greater(match.MatchTime, time);
+        }
+
+        [Test]
         public void ThrownCellOverdrivesATurret()
         {
             var sim = NewSim();

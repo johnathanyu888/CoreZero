@@ -197,22 +197,10 @@ namespace CoreZero.EditorTools
             return renderer;
         }
 
-        public static Text BuildReadout(Transform head)
+        public static TMPro.TextMeshPro BuildReadout(Transform head)
         {
-            var canvas = new GameObject("Visor Readout", typeof(Canvas)).GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.WorldSpace;
-            var rect = (RectTransform)canvas.transform;
-            rect.SetParent(head, false);
-            rect.localPosition = new Vector3(0f, -0.22f, 0.8f);
-            rect.localScale = Vector3.one * 0.001f;
-            rect.sizeDelta = new Vector2(600f, 40f);
-            var text = new GameObject("Text").AddComponent<Text>();
-            text.transform.SetParent(rect, false);
-            text.rectTransform.sizeDelta = rect.sizeDelta;
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.fontSize = 24;
-            text.alignment = TextAnchor.MiddleCenter;
-            text.color = new Color32(0xE6, 0xF4, 0xFF, 255);
+            var text = CoreZero.Draw.Label(head, 0.024f, new Color32(0xE6, 0xF4, 0xFF, 255), overlay: true);
+            text.transform.localPosition = new Vector3(0f, -0.22f, 0.8f);
             return text;
         }
     }
