@@ -120,8 +120,8 @@ Shader "CoreZero/Hull"
                 {
                     float3 flood = lerp(float3(1.15, 0.17, 0.2), float3(0.1, 0.34, 0.85), smoothstep(-9.0, 9.0, i.world.z));
                     float3 toPole = i.world - float3(0.0, 0.0, i.world.z < 0.0 ? -28.0 : 28.0);
-                    float pool = exp(-dot(toPole, toPole) / 160.0);
-                    float3 wall = i.color.rgb * flood * (0.55 + 0.9 * Noise(i.world * 0.16)) * (1.0 + 2.6 * pool) * (0.85 + 0.3 * n.y);
+                    float pool = exp(-dot(toPole, toPole) / 450.0);
+                    float3 wall = i.color.rgb * flood * (0.36 + 0.62 * Noise(i.world * 0.16)) * (1.0 + 2.6 * pool) * (0.85 + 0.3 * n.y);
                     // Dot-grid engraving, only near enough that it cannot shimmer in the headset.
                     float3 an = abs(n);
                     float2 grid = (an.x > an.y && an.x > an.z ? i.world.zy : an.y > an.z ? i.world.xz : i.world.xy) / 0.42;

@@ -201,9 +201,9 @@ namespace CoreZero
                 return system;
             }
 
-            var motes = Still("Motes", 450);
+            var motes = Still("Motes", 120);
             var random = new System.Random(11);
-            var particles = new ParticleSystem.Particle[450];
+            var particles = new ParticleSystem.Particle[120];
             for (int i = 0; i < particles.Length; i++)
             {
                 float Next() => (float)random.NextDouble() * 2f - 1f;
@@ -211,11 +211,33 @@ namespace CoreZero
                 particles[i].position = direction * Mathf.Lerp(5f, Balance.ShellRadius - 1f, (float)random.NextDouble());
                 particles[i].velocity = new Vector3(Next(), Next(), Next()) * 0.08f;
                 particles[i].startSize = 0.025f + 0.04f * (float)random.NextDouble();
-                particles[i].startColor = new Color(0.6f, 0.85f, 1f, 0.5f);
+                particles[i].startColor = new Color(0.6f, 0.85f, 1f, 0.3f);
                 particles[i].remainingLifetime = particles[i].startLifetime = 36000f;
             }
             motes.SetParticles(particles, particles.Length);
             motes.Play();
+
+            // Sixteen round wall lamps (core + halo) and the light spilling from each end's bay.
+            var glows = new ParticleSystem.Particle[34];
+            void Glow(int i, Vector3 at, float size, Color colour)
+            {
+                glows[i].position = at;
+                glows[i].startSize = size;
+                glows[i].startColor = colour;
+                glows[i].remainingLifetime = glows[i].startLifetime = 36000f;
+            }
+            for (int i = 0; i < 16; i++)
+            {
+                float y = 1f - (i + 0.5f) / 8f, a = i * 2.39996f, r = Mathf.Sqrt(1f - y * y); // golden spiral
+                var at = new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r) * (Balance.ShellRadius - 0.6f);
+                Glow(i * 2, at, 0.45f, new Color(1f, 0.93f, 0.86f, 1f));
+                Glow(i * 2 + 1, at, 1.8f, new Color(0.85f, 0.85f, 0.9f, 0.16f));
+            }
+            Glow(32, Vector3.back * (Balance.ShellRadius - 1.5f), 18f, new Color(1f, 0.3f, 0.12f, 0.22f));
+            Glow(33, Vector3.forward * (Balance.ShellRadius - 1.5f), 18f, new Color(0.1f, 0.55f, 1f, 0.22f));
+            var lamps = Still("Lamps and bay glow", glows.Length);
+            lamps.SetParticles(glows, glows.Length);
+            lamps.Play();
             halo = Still("Core Halo", 1);
             Halo(Cyan);
         }

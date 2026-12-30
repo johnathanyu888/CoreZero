@@ -15,7 +15,7 @@ PALETTE = {
     "Gold": ((0.70, 0.42, 0.06), 1.0, 0.3, 0), "Hazard": ((0.75, 0.22, 0.0), 0.2, 0.5, 0),
     "Cyan": ((0.0, 0.78, 1.0), 0, 0.4, 3), "Orange": ((1.0, 0.20, 0.0), 0, 0.4, 3),
     "Red": ((1.0, 0.02, 0.07), 0, 0.4, 3), "Plate": ((0.07, 0.07, 0.078), 0.2, 0.62, 0),
-    "Paint": ((0.24, 0.24, 0.26), 0.0, 0.8, 0), "Lamp": ((1.0, 0.82, 0.66), 0, 0.4, 3), "Ember": ((0.5, 0.09, 0.02), 0, 0.5, 1), "Frost": ((0.02, 0.22, 0.5), 0, 0.5, 1), "Violet": ((0.25, 0.08, 1.0), 0, 0.4, 3),
+    "Paint": ((0.24, 0.24, 0.26), 0.0, 0.8, 0), "Plate2": ((0.049, 0.049, 0.055), 0.2, 0.62, 0), "Lamp": ((1.0, 0.82, 0.66), 0, 0.4, 3), "Ember": ((0.5, 0.09, 0.02), 0, 0.5, 1), "Frost": ((0.02, 0.22, 0.5), 0, 0.5, 1), "Violet": ((0.25, 0.08, 1.0), 0, 0.4, 3),
 }
 MAT_INDEX = {name: i for i, name in enumerate(PALETTE)}
 
@@ -150,7 +150,7 @@ def numeral(part, text, at, up, height, mat):
     """Squared painted numbers, as on the Echo Arena walls: seven-segment strokes."""
     segments = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd"}
     frame, x, y, n = basis(at, up)
-    w, h, t = height * 0.55, height, height * 0.13
+    w, h, t = height * 0.55, height, height * 0.18
     shapes = {"a": (0, h / 2, w, t), "g": (0, 0, w, t), "d": (0, -h / 2, w, t), "f": (-w / 2, h / 4, t, h / 2),
               "b": (w / 2, h / 4, t, h / 2), "e": (-w / 2, -h / 4, t, h / 2), "c": (w / 2, -h / 4, t, h / 2)}
     for i, char in enumerate(text):
@@ -183,10 +183,10 @@ def arena_shell(scene, mats):
         part = octants.setdefault(key, Part())
         inward = -centre.normalized()
         depth = random.choice((0.0, 0.0, 0.14, 0.28))
-        mat = random.choice(("Plate", "Plate", "Plate", "Dark"))
+        mat = random.choice(("Plate", "Plate", "Plate2"))
         for f in group:
             verts = [v.co.copy() for v in f.verts]
-            outer = [centre + (v - centre) * 0.985 for v in verts]
+            outer = [centre + (v - centre) * 0.975 for v in verts]
             inner = [p + inward * depth for p in outer]
             t = bmesh.new()
             a = [t.verts.new(p) for p in outer]
@@ -211,15 +211,15 @@ def arena_shell(scene, mats):
             a = TAU * (i + 0.5) / n
             at = Vector((math.cos(a) * radius, y, math.sin(a) * radius))
             frame = basis(at, pole)[0]
-            seams.box((TAU * radius / n * 1.02, 2.6, 0.12), matrix=Matrix.Translation(at) @ frame, mat="Dark", bevel=0)
+            seams.box((TAU * radius / n * 1.02, 4.2, 0.12), matrix=Matrix.Translation(at) @ frame, mat="Dark", bevel=0)
         for degrees in (-28, 28, 152, 208):  # on the side walls, upright, as painted there
             a = math.radians(degrees)
             at = Vector((math.cos(a) * radius, y, math.sin(a) * radius))
-            numeral(seams, "10" if abs(y) > 15 else "20", at - at.normalized() * 0.1, Vector((0, 0, 1)), 1.8, "Paint")
-
-    for i in range(80):  # round white lamps
-        d = Vector((random.gauss(0, 1), random.gauss(0, 1), random.gauss(0, 1))).normalized()
-        seams.sphere(0.13, d * random.uniform(25.5, 27.2), "Lamp", sub=2)
+            numeral(seams, "10" if abs(y) > 15 else "20", at - at.normalized() * 0.1, Vector((0, 0, 1)), 2.9, "Paint")
+            frame, x, z, inward = basis(at - at.normalized() * 0.12, Vector((0, 0, 1)))
+            c = at - at.normalized() * 0.12
+            seams.path([c - x * 3.1 - z * 1.9, c + x * 2.5 - z * 1.9, c + x * 3.1 - z * 1.3, c + x * 3.1 + z * 1.9,
+                        c - x * 3.1 + z * 1.9, c - x * 3.1 - z * 1.9], 0.035, "Paint", seg=4)
 
     deco = Part()
     for i in range(14):  # dark framed pyramids standing on the wall
@@ -246,17 +246,16 @@ def arena_shell(scene, mats):
 
     for sign, colour, glow in ((1, "Orange", "Ember"), (-1, "Cyan", "Frost")):  # the ringed bay at each end
         axis = (0, -sign, 0)
-        deco.cyl(6.4, 0.3, (0, sign * 27.7, 0), "Dark", axis, seg=48)
-        for r, thick in ((6.4, 0.11), (4.6, 0.05), (3.3, 0.12)):
-            deco.torus(r, thick, (0, sign * 27.15, 0), colour, axis, seg=64, sides=6)
-        deco.cyl(2.7, 0.2, (0, sign * 27.45, 0), glow, axis, seg=48)
-        for turn, r, mat in ((0, 2.4, "Dark"), (math.pi, 1.2, colour)):  # emblem: a triangle within a triangle
-            pts = [Vector((math.cos(turn + TAU * k / 3 + math.pi / 2) * r, sign * 27.25, math.sin(turn + TAU * k / 3 + math.pi / 2) * r)) for k in range(3)]
-            deco.path(pts + pts[:1], 0.13, mat, seg=5)
-        for k in range(8):
-            a = TAU * k / 8
+        deco.cyl(6.6, 0.3, (0, sign * 27.8, 0), "Plate2", axis, seg=48)
+        deco.torus(6.5, 0.7, (0, sign * 27.3, 0), "Plate", axis, seg=48, sides=8)  # thick stepped rims
+        deco.torus(4.3, 0.55, (0, sign * 27.5, 0), "Plate", axis, seg=48, sides=8)
+        deco.torus(3.45, 0.07, (0, sign * 27.35, 0), colour, axis, seg=64, sides=6)
+        deco.cyl(2.9, 0.2, (0, sign * 27.6, 0), "Dark", axis, seg=48)
+        deco.cyl(1.7, 0.2, (0, sign * 27.5, 0), glow, axis, seg=48)
+        for k in range(8):  # heavy clamps bridging the two rims
+            a = TAU * (k + 0.5) / 8
             out = Vector((math.cos(a), 0, math.sin(a)))
-            deco.rod(out * 3.8 + Vector((0, sign * 27.45, 0)), out * 6.0 + Vector((0, sign * 27.45, 0)), 0.14, "Slate", 6)
+            deco.box((2.0, 0.7, 1.1), matrix=Matrix.Translation(out * 5.4 + Vector((0, sign * 27.3, 0))) @ Matrix.Rotation(-a, 4, "Y"), mat="Plate2", bevel=0.2)
 
     back = Part()
     t = bmesh.new()
