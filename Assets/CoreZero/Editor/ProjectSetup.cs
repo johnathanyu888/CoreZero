@@ -1,0 +1,73 @@
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.XR.Management;
+using UnityEditor.XR.Management.Metadata;
+using UnityEditor.XR.OpenXR.Features;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.XR.Management;
+using UnityEngine.XR.OpenXR;
+
+namespace CoreZero.EditorTools
+{
+    /// <summary>Phase 0: OpenXR for Quest (Android) and PCVR (Windows), Quest graphics profile. Safe to re-run.</summary>
+    public static class ProjectSetup
+    {
+        [MenuItem("CoreZero/Apply XR Project Settings")]
+        public static void Apply()
+        {
+            foreach (var group in new[] { BuildTargetGroup.Standalone, BuildTargetGroup.Android }) ConfigureXR(group);
+
+            PlayerSettings.colorSpace = ColorSpace.Linear;
+            PlayerSettings.productName = "CoreZero";
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.corezero.game");
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            PlayerSettings.Android.minSdkVersion = (AndroidSdkVersions)32;
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan });
+
+            var quest = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/Mobile_RPAsset.asset");
+            quest.msaaSampleCount = 4;
+            quest.renderScale = 1f;
+            quest.supportsHDR = false; // shortcut: no HDR/bloom until the Phase 4 look-dev pass.
+            EditorUtility.SetDirty(quest);
+            AssetDatabase.SaveAssets();
+            Debug.Log("CoreZero project settings applied.");
+        }
+
+        static void ConfigureXR(BuildTargetGroup group)
+        {
+            string key = XRGeneralSettings.k_SettingsKey;
+            if (!EditorBuildSettings.TryGetConfigObject(key, out XRGeneralSettingsPerBuildTarget perTarget))
+            {
+                perTarget = ScriptableObject.CreateInstance<XRGeneralSettingsPerBuildTarget>();
+                if (!AssetDatabase.IsValidFolder("Assets/XR")) AssetDatabase.CreateFolder("Assets", "XR");
+                AssetDatabase.CreateAsset(perTarget, "Assets/XR/XRGeneralSettingsPerBuildTarget.asset");
+                EditorBuildSettings.AddConfigObject(key, perTarget, true);
+            }
+            if (!perTarget.HasSettingsForBuildTarget(group)) perTarget.CreateDefaultSettingsForBuildTarget(group);
+            if (!perTarget.HasManagerSettingsForBuildTarget(group)) perTarget.CreateDefaultManagerSettingsForBuildTarget(group);
+            XRPackageMetadataStore.AssignLoader(perTarget.ManagerSettingsForBuildTarget(group), typeof(OpenXRLoader).FullName, group);
+            EditorUtility.SetDirty(perTarget);
+
+            FeatureHelpers.RefreshFeatures(group);
+            var openXR = OpenXRSettings.GetSettingsForBuildTargetGroup(group);
+            openXR.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced;
+            if (group == BuildTargetGroup.Android) openXR.foveatedRenderingApi = OpenXRSettings.BackendFovationApi.SRPFoveation;
+            var wanted = group == BuildTargetGroup.Android
+                ? new[] { "MetaQuestFeature", "DisplayUtilitiesFeature", "FoveatedRenderingFeature", "OculusTouchControllerProfile", "MetaQuestTouchPlusControllerProfile" }
+                : new[] { "OculusTouchControllerProfile", "MetaQuestTouchPlusControllerProfile", "ValveIndexControllerProfile" };
+            foreach (var feature in openXR.GetFeatures().Where(f => wanted.Contains(f.GetType().Name)))
+            {
+                feature.enabled = true;
+                EditorUtility.SetDirty(feature);
+            }
+            var missing = wanted.Except(openXR.GetFeatures().Where(f => f.enabled).Select(f => f.GetType().Name)).ToArray();
+            if (missing.Length > 0) Debug.LogError($"OpenXR features missing for {group}: {string.Join(", ", missing)}");
+            EditorUtility.SetDirty(openXR);
+        }
+    }
+}
