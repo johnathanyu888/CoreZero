@@ -31,6 +31,7 @@ namespace CoreZero.Tests
                         {
                             Bot.Act(sim, plan.order);
                             foreach (var p in sim.Pickups.ToArray()) sim.CollectFlux(p);
+                            if (plan.fight) Bot.Arm(sim);
                             if (plan.fight && sim.Phase == Phase.Combat) Bot.Fight(sim);
                         }
                         health = sim.Turrets.ToDictionary(t => t, t => t.Health);

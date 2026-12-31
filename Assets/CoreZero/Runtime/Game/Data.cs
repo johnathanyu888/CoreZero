@@ -87,11 +87,12 @@ namespace CoreZero
             new Attack(true, 11f, 14f, 1.6f), // Phantom
         };
 
-        public const float HealthGrowth = 1.112f, SwarmGap = 0.6f, HeavyGap = 1.6f;
+        /// <summary>After round ten health climbs faster than weapons can follow: the player has to join the fight.</summary>
+        public const float HealthGrowth = 1.112f, LateGrowth = 1.14f, SwarmGap = 0.6f, HeavyGap = 1.6f;
 
         /// <summary>Enemy health grows each wave; the player's blaster and cells keep partial pace.</summary>
         public const float PlayerGrowth = 1.09f;
-        public static float HealthScale(int wave) => Mathf.Pow(HealthGrowth, wave - 1);
+        public static float HealthScale(int wave) => Mathf.Pow(HealthGrowth, wave - 1) * Mathf.Pow(LateGrowth, Mathf.Max(0, wave - 10));
         public static float PlayerScale(int wave) => Mathf.Pow(PlayerGrowth, wave - 1);
         public const float BoltDamage = 9f, RailFalloff = 0.5f;
 

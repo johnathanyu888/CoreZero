@@ -51,6 +51,7 @@ namespace CoreZero.Tests
             var sim = NewSim(seed);
             for (int tick = 0; tick < 45 * 60 * 40 && sim.Phase != Phase.Won && sim.Phase != Phase.Lost && sim.Wave < untilWave; tick++)
             {
+                if (fight && tick % 45 == 0) Bot.Arm(sim);
                 if (build && tick % 45 == 0) Bot.Act(sim, Mixed);
                 if (!build) sim.StartRound();
                 if (fight && tick % 45 == 0 && sim.Phase == Phase.Combat) Bot.Fight(sim);
@@ -76,6 +77,9 @@ namespace CoreZero.Tests
             var sim = Play(3, build: true, fight: true);
             Assert.AreEqual(Phase.Won, sim.Phase, $"wave {sim.Wave}, reactor {sim.Reactor}, weapons {sim.Turrets.Count}");
         }
+
+        [Test]
+        public void WeaponsAloneDoNotHoldTheLastRounds() => Assert.AreEqual(Phase.Lost, Play(3, build: true, fight: false).Phase);
 
         [Test]
         public void IdlePlayerLoses() => Assert.AreEqual(Phase.Lost, Play(3, build: false, fight: false).Phase);

@@ -49,7 +49,15 @@ namespace CoreZero.Tests
             return false;
         }
 
-        /// <summary>The player flies to the enemy nearest the reactor and shoots it.</summary>
+        /// <summary>Between rounds from the tenth on, a fighting player spends part of the purse on their own gun.</summary>
+        public static void Arm(Sim sim)
+        {
+            if (sim.Phase != Phase.Build || sim.Wave < 10) return;
+            if (!sim.Owned[(int)Gun.Scattergun]) sim.BuyGun(Gun.Scattergun);
+            else sim.UpgradeGuns();
+        }
+
+        /// <summary>The player flies to the enemy nearest the reactor and shoots it. Call about once a second.</summary>
         public static void Fight(Sim sim)
         {
             var target = sim.Enemies.OrderBy(e => e.Remaining).FirstOrDefault();

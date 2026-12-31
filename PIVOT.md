@@ -38,3 +38,4 @@
 | Draft cards | Gone. Parts and station upgrades are bought at the shop |
 
 | Progression | Part tiers II and III arrive at rounds 5 and 10; a tier any run has reached is on sale from round 1 afterwards |
+| Difficulty | Weapons hold the first ten rounds; from round 11 enemy health climbs faster and you have to shoot |
