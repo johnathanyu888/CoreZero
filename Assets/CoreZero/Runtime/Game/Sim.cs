@@ -39,8 +39,12 @@ namespace CoreZero
         float spawnTimer;
         int nextId = 1;
 
-        public Sim(int seed)
+        /// <summary>The furthest round any run has reached: its part tiers stay on sale from the start.</summary>
+        readonly int best;
+
+        public Sim(int seed, int best = 1)
         {
+            this.best = best;
             random = new System.Random(seed);
             this.seed = seed;
             Rebuild();
@@ -246,7 +250,7 @@ namespace CoreZero
         }
 
         /// <summary>Better tiers reach the shop as the rounds go by.</summary>
-        public int TierOnSale => Wave >= 10 ? 3 : Wave >= 5 ? 2 : 1;
+        public int TierOnSale => Mathf.Max(Wave, best) >= 10 ? 3 : Mathf.Max(Wave, best) >= 5 ? 2 : 1;
 
         public int Price(int upgrade, int tier = 1)
         {

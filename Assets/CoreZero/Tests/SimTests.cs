@@ -307,6 +307,14 @@ namespace CoreZero.Tests
         }
 
         [Test]
+        public void TiersReachedBeforeStayOnSale()
+        {
+            Assert.AreEqual(1, NewSim().TierOnSale);
+            Assert.AreEqual(2, new Sim(1, 6).TierOnSale);
+            Assert.AreEqual(3, new Sim(1, 12).TierOnSale);
+        }
+
+        [Test]
         public void TheSaberRunsOutAndRecharges()
         {
             var sim = NewSim();

@@ -71,7 +71,8 @@ namespace CoreZero
         public void Initialise()
         {
             if (Sim != null) return;
-            Sim = new Sim(seed != 0 ? seed : System.Environment.TickCount);
+            // A fixed seed means a test or a capture: it neither reads nor writes the saved unlocks.
+            Sim = seed != 0 ? new Sim(seed) : new Sim(System.Environment.TickCount, PlayerPrefs.GetInt("bestRound", 1));
             fixedSurfaces = match.surfaces;
             Shop = new Shop(this);
             view.Initialise(this);
@@ -89,6 +90,7 @@ namespace CoreZero
             Cells(dt);
             Movement();
             Sim.Step(dt, player.head.position);
+            if (seed == 0 && Sim.Wave > PlayerPrefs.GetInt("bestRound", 1)) { PlayerPrefs.SetInt("bestRound", Sim.Wave); PlayerPrefs.Save(); }
             ShieldSurfaces();
             End(dt);
         }

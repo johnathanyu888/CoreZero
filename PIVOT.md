@@ -36,3 +36,5 @@
 | Repair by blaster trigger | Hold grip on a damaged weapon |
 | MK II / MK III | Gone. Parts are the upgrades, three tiers each |
 | Draft cards | Gone. Parts and station upgrades are bought at the shop |
+
+| Progression | Part tiers II and III arrive at rounds 5 and 10; a tier any run has reached is on sale from round 1 afterwards |
