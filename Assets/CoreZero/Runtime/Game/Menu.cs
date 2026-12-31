@@ -236,15 +236,16 @@ namespace CoreZero
                     Picture("controls", "HANDS", "ZERO GRAVITY");
                     string[,] binds =
                     {
-                        { "GRIP", "push off, grab cells, leeches" }, { "TRIGGER", "blaster; repair a turret" },
+                        { "GRIP", "push off, cells, leeches" }, { "TRIGGER", "blaster; repair a turret" },
                         { "X / A", "wrist thruster" }, { "Y / B", "boost where you look" }, { "BOTH STICKS", "click to brake" },
                         { "RIGHT STICK", "turn" }, { "LEFT STICK UP", "palette: grab and throw" },
-                        { "THROW A CELL", "overdrive or mend core" }, { "MENU", "pause (or stick down)" },
+                        { "POD ON A TWIN", "upgrade that turret" }, { "GRIP A TURRET", "move it between waves" },
+                        { "POD TO PALETTE", "sell or cancel" }, { "THROW A CELL", "overdrive or mend core" }, { "MENU", "pause (or stick down)" },
                     };
                     for (int i = 0; i < binds.GetLength(0); i++)
                     {
-                        float y = 0.207f - i * 0.0448f;
-                        Ui.Box(root, 0.156f, y, 0.588f, 0.038f, 0f, Ui.Row, 5);
+                        float y = 0.215f - i * 0.0348f;
+                        Ui.Box(root, 0.156f, y, 0.588f, 0.031f, 0f, Ui.Row, 5);
                         Ui.Text(root, binds[i, 0], 0.022f, -0.126f, y, Ui.TealBright, TextAlignmentOptions.Left);
                         Ui.Text(root, binds[i, 1], 0.022f, 0.44f, y, Color.white, TextAlignmentOptions.Right);
                     }

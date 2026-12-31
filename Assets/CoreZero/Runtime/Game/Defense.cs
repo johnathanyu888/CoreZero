@@ -90,7 +90,8 @@ namespace CoreZero
                 handPod[i].Position = world;
                 if (!input.grip)
                 {
-                    Sim.ThrowPod(handPod[i], player.Velocity + motion[i].Average);
+                    if (i == 1 && OverPalette(world)) Sim.Scrap(handPod[i]); // back in the shop
+                    else Sim.ThrowPod(handPod[i], player.Velocity + motion[i].Average);
                     handPod[i] = null;
                 }
             }
@@ -146,6 +147,21 @@ namespace CoreZero
                     view.PullLever(r);
                     return true;
                 }
+            if (Sim.Phase == Phase.Briefing || Sim.Phase == Phase.Intermission)
+                foreach (var t in Sim.Turrets)
+                    if (Vector3.Distance(world, Sim.Position(t)) < 0.45f)
+                    {
+                        handPod[i] = Sim.Recall(t, world);
+                        return true;
+                    }
+            return false;
+        }
+
+        bool OverPalette(Vector3 world)
+        {
+            if (!PaletteOpen) return false;
+            foreach (var slot in PaletteSlots)
+                if (Vector3.Distance(world, slot.position) < 0.12f) return true;
             return false;
         }
 
@@ -162,7 +178,7 @@ namespace CoreZero
             foreach (var t in Sim.Turrets)
             {
                 Vector3 to = Sim.Position(t) - from;
-                if (t.Health < Balance.Turrets[(int)t.Kind].Health && to.magnitude < 4f && Vector3.Angle(to, direction) < 14f)
+                if (t.Health < Balance.MaxHealth(t.Kind, t.Level) && to.magnitude < 4f && Vector3.Angle(to, direction) < 14f)
                     return t;
             }
             return null;

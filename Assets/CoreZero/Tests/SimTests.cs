@@ -42,27 +42,16 @@ namespace CoreZero.Tests
             foreach (var go in Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None)) Object.DestroyImmediate(go);
         }
 
-        /// <summary>Stand-in player: builds whatever it can afford, takes the first card, never aims or repairs.</summary>
-        static void Bot(Sim sim)
-        {
-            var order = new[] { TurretKind.Repeater, TurretKind.Repeater, TurretKind.Arc, TurretKind.Rail, TurretKind.Siphon, TurretKind.Aegis };
-            var kind = order[sim.Turrets.Count % order.Length];
-            // Inner ring first: it covers the reactor.
-            for (int s = 0; s < sim.Sockets.Length; s++)
-                if (sim.Sockets[s].Turret == null) { sim.PlaceTurret(kind, s); break; }
-            if (sim.Phase == Phase.Draft) sim.ChooseMod(0);
-            if (sim.Phase == Phase.Intermission) sim.ReadyUp();
-            foreach (var p in sim.Pickups.ToArray()) sim.CollectFlux(p);
-            foreach (var leech in sim.Enemies.Where(e => e.Clamped != null).ToArray()) sim.RipLeech(leech);
-        }
+        static readonly TurretKind[] Mixed =
+            { TurretKind.Repeater, TurretKind.Repeater, TurretKind.Arc, TurretKind.Rail, TurretKind.Siphon, TurretKind.Aegis };
 
-        static Sim Play(int seed, bool build)
+        static Sim Play(int seed, bool build, bool upgrade = true)
         {
             var sim = NewSim(seed);
             for (int tick = 0; tick < 45 * 60 * 30 && sim.Phase != Phase.Won && sim.Phase != Phase.Lost; tick++)
             {
-                if (build) Bot(sim);
-                else if (sim.Phase == Phase.Draft) sim.ChooseMod(0);
+                if (sim.Phase == Phase.Draft) sim.ChooseMod(0);
+                if (build && tick % 90 == 0) Bot.Act(sim, Mixed, upgrade);
                 foreach (var ring in sim.Rings) ring.SetTime(sim.Time);
                 sim.Step(Dt, FarAway);
                 sim.Events.Clear();
@@ -295,6 +284,101 @@ namespace CoreZero.Tests
             Assert.AreEqual(0, defense.Sim.Projectiles.Count, "the click that resumed must not fire");
             Assert.Less(Vector3.Distance(at, match.player.transform.position), 0.01f);
             Assert.Greater(match.MatchTime, time);
+        }
+
+        [Test]
+        public void SkippingUpgradesLoses() => Assert.AreEqual(Phase.Lost, Play(3, build: true, upgrade: false).Phase);
+
+        [Test]
+        public void ThrowingATwinPodUpgradesUpToTheCap()
+        {
+            var sim = NewSim();
+            var turret = sim.PlaceTurret(TurretKind.Repeater, 0);
+            Assert.IsTrue(sim.Upgrade(turret));
+            var pod = sim.TakePod(TurretKind.Repeater, sim.SocketPosition(0) * 1.1f);
+            sim.ThrowPod(pod, -sim.SocketPosition(0).normalized * 2f);
+            Run(sim, 2f);
+            Assert.AreEqual((1, 3, 120), (sim.Turrets.Count, turret.Level, turret.Invested));
+            Assert.IsFalse(sim.Upgrade(turret));
+            Assert.AreEqual(Balance.StartingFlux - 120, sim.Flux);
+        }
+
+        [Test]
+        public void MovingKeepsLevelAndDamageAndSellingNeverProfits()
+        {
+            var sim = NewSim();
+            var turret = sim.PlaceTurret(TurretKind.Repeater, 0);
+            sim.Upgrade(turret);
+            turret.Health *= 0.5f;
+            var pod = sim.Recall(turret, sim.SocketPosition(3));
+            sim.ThrowPod(pod, Vector3.zero);
+            Run(sim, 1f);
+            var moved = sim.Turrets.Single();
+            Assert.AreEqual(2, moved.Level);
+            Assert.That(moved.Health / Balance.MaxHealth(moved.Kind, 2), Is.EqualTo(0.5f).Within(0.01f));
+            int flux = sim.Flux;
+            sim.Scrap(sim.Recall(moved, Vector3.zero));
+            Assert.AreEqual(flux + 56, sim.Flux);
+            Assert.Less(sim.Flux, Balance.StartingFlux);
+            sim.ReadyUp();
+            Run(sim, 0.1f);
+            Assert.IsNull(sim.Recall(sim.PlaceTurret(TurretKind.Repeater, 0), Vector3.zero), "not during a wave");
+        }
+
+        [Test]
+        public void TurretsShootWhatIsClosestToTheReactor()
+        {
+            var sim = NewSim();
+            sim.Spawn(EnemyKind.Swarmer, new Vector3(0f, 15f, 0f));
+            var urgent = sim.Spawn(EnemyKind.Swarmer, new Vector3(0f, 7f, 0f));
+            Assert.AreSame(urgent, sim.Target(new Vector3(0f, 14f, 0f), 30f));
+        }
+
+        [Test]
+        public void EveryDraftOffersThreeDifferentMods()
+        {
+            var sim = NewSim();
+            for (int draft = 0; draft < Balance.Waves - 1; draft++)
+            {
+                sim.ReadyUp();
+                Run(sim, 0.1f);
+                for (int guard = 0; sim.Phase == Phase.Combat && guard < 500; guard++)
+                {
+                    foreach (var e in sim.Enemies.ToArray()) sim.DamageEnemy(e, 1e6f, Vector3.zero, piercing: true);
+                    Run(sim, 0.5f);
+                }
+                sim.ReadyUp();
+                Run(sim, 0.1f);
+                Assert.AreEqual(Phase.Draft, sim.Phase);
+                Assert.AreEqual(3, sim.Offer.Distinct().Count(), "wave " + sim.Wave);
+                sim.ChooseMod(0);
+            }
+        }
+
+        [Test]
+        public void HandThrowOntoATwinUpgradesIt()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/CoreZero/Scenes/Arena.unity");
+            var match = Object.FindFirstObjectByType<Match>();
+            var defense = match.defense;
+            defense.seed = 5;
+            var idle = new HandInput { rotation = Quaternion.identity, position = new Vector3(-0.3f, -0.2f, 0.3f) };
+            var right = new HandInput { rotation = Quaternion.identity, position = new Vector3(0.3f, -0.2f, 0.3f) };
+            match.Step(Dt, idle, right);
+            var sim = defense.Sim;
+            var turret = sim.PlaceTurret(TurretKind.Repeater, 0);
+            // Gripping it between waves picks it up; letting go beside its socket seats it again.
+            right.position = match.player.transform.InverseTransformPoint(sim.Position(turret));
+            right.grip = true;
+            match.Step(Dt, idle, right);
+            Assert.AreEqual((0, 1), (sim.Turrets.Count, sim.Pods.Count));
+            right.grip = false;
+            for (int i = 0; i < 200; i++) match.Step(Dt, idle, right);
+            var seated = sim.Turrets.Single();
+            var pod = sim.TakePod(TurretKind.Repeater, sim.Position(seated));
+            sim.ThrowPod(pod, Vector3.zero);
+            for (int i = 0; i < 200; i++) match.Step(Dt, idle, right);
+            Assert.AreEqual(2, seated.Level);
         }
 
         [Test]

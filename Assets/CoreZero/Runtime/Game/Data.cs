@@ -30,8 +30,8 @@ namespace CoreZero
         public static readonly TurretStats[] Turrets =
         {
             new TurretStats("Pulse Repeater", 40, 100f, 18f, 7f, 0.18f),
-            new TurretStats("Arc Pylon", 60, 100f, 13f, 14f, 0.9f),
-            new TurretStats("Rail Lance", 80, 80f, 45f, 90f, 2.6f),
+            new TurretStats("Arc Pylon", 60, 100f, 15f, 14f, 0.9f),
+            new TurretStats("Rail Lance", 100, 80f, 24f, 55f, 3f),
             new TurretStats("Aegis Projector", 50, 180f, 6f, 0f, 1f),
             new TurretStats("Tether Siphon", 50, 100f, 9f, 0f, 1f),
         };
@@ -50,12 +50,31 @@ namespace CoreZero
             "Cells chain to a second turret",
             "Ring spin boosts Repeater fire rate",
             "Launching amplifies your palm blaster",
-            "Reactor +250 and fully repaired",
+            "Reactor +150 max, repairs 250",
             "All turrets +25% damage",
-            "Turrets cost 25% less",
+            "Turrets cost 20% less",
             "Flux magnet reach doubled",
             "Overdrive lasts 10 s longer",
         };
+
+        /// <summary>How often each mod can be drafted, in Mod order. Every offer needs three different ones.</summary>
+        public static readonly int[] ModCap = { 1, 1, 1, 99, 99, 2, 2, 99 };
+
+        public const int MaxLevel = 3;
+        static readonly float[] LevelScale = { 1f, 1.6f, 2.2f };
+        public static float Damage(int level) => LevelScale[level - 1];
+        public static float MaxHealth(TurretKind kind, int level) => Turrets[(int)kind].Health * (1f + 0.35f * (level - 1));
+        public static float Reach(TurretKind kind, int level) => Turrets[(int)kind].Range *
+            (1f + (kind == TurretKind.Aegis || kind == TurretKind.Siphon ? 0.3f : 0.08f) * (level - 1));
+
+        /// <summary>Per wave: swarmers, leeches, breachers, disruptors, hijackers. A new type arrives nearly alone.</summary>
+        public static readonly int[][] WaveTable =
+        {
+            new[] { 8, 0, 0, 0, 0 }, new[] { 6, 4, 0, 0, 0 }, new[] { 18, 4, 0, 0, 0 }, new[] { 6, 0, 2, 0, 0 },
+            new[] { 22, 6, 2, 0, 0 }, new[] { 8, 0, 0, 3, 0 }, new[] { 30, 8, 3, 2, 0 }, new[] { 14, 4, 2, 0, 1 },
+            new[] { 36, 10, 4, 3, 0 }, new[] { 18, 8, 6, 2, 0 }, new[] { 44, 12, 5, 4, 1 }, new[] { 48, 14, 8, 5, 2 },
+        };
+        public const float HealthGrowth = 1.23f, SwarmGap = 0.7f, HeavyGap = 2.2f;
 
         public const int Waves = 12;
         public const float ReactorHealth = 1000f;
@@ -80,7 +99,7 @@ namespace CoreZero
         public TurretKind Kind;
         public int Ring, Socket, Id;
         public float Health, Cooldown, Overdrive, Silenced;
-        public int Leeches;
+        public int Leeches, Level = 1, Invested;
         public Vector3 Aim = Vector3.forward;
         public bool Disabled => Silenced > 0f || Leeches > 0;
     }
@@ -91,6 +110,7 @@ namespace CoreZero
         public int Id;
         public Vector3 Position, Velocity;
         public float Health, Timer, Stun;
+        public int Shots;
         public bool Shield; // breacher front plate
         public Turret Clamped; // leech on a turret
         public int Ring = -1; // hijacker on a ring
@@ -98,9 +118,16 @@ namespace CoreZero
         public bool Dead;
     }
 
-    public class Projectile { public Vector3 Position, Velocity; public float Damage, Life; public bool Hostile; }
+    public class Projectile { public Vector3 Position, Velocity; public float Damage, Life; public bool Hostile; public Turret Target; }
     public class Pickup { public Vector3 Position, Velocity; public int Value; }
-    public class Pod { public TurretKind Kind; public Vector3 Position, Velocity; public float Life; public int Paid; }
+    public class Pod
+    {
+        public TurretKind Kind;
+        public Vector3 Position, Velocity;
+        public float Life, Condition = 1f; // health fraction carried over when a turret is moved
+        public int Paid, Invested, Level = 1; // Paid comes back on a miss or a sale
+        public bool Fresh => Paid == Invested; // only a new pod upgrades; a moved turret just re-seats
+    }
 
     public struct Socket
     {

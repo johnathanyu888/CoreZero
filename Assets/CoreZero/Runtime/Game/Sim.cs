@@ -67,6 +67,12 @@ namespace CoreZero
         }
 
         public bool Has(Mod mod) => Mods.Contains(mod);
+        public int Count(Mod mod)
+        {
+            int n = 0;
+            foreach (var m in Mods) if (m == mod) n++;
+            return n;
+        }
         public float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
         public Vector3 SocketPosition(int i) => Rings[Sockets[i].Ring].transform.TransformPoint(Sockets[i].Local);
         public Vector3 SocketUp(int i) => Rings[Sockets[i].Ring].transform.TransformDirection(Sockets[i].LocalUp);
@@ -74,7 +80,7 @@ namespace CoreZero
         public float RingBrakeLeft(int ring) => ringBrake[ring];
         public float LeverReadyIn(int ring) => leverCooldown[ring];
         public int Cost(TurretKind kind) =>
-            Mathf.RoundToInt(Balance.Turrets[(int)kind].Cost * (Has(Mod.Salvage) ? 0.75f : 1f));
+            Mathf.RoundToInt(Balance.Turrets[(int)kind].Cost * Mathf.Pow(0.8f, Count(Mod.Salvage)));
 
         /// <summary>Where a ring will face once the telegraphed shift finishes, for the ghost preview.</summary>
         public Quaternion ShiftPreview(int ring) =>
@@ -93,7 +99,7 @@ namespace CoreZero
             var turret = new Turret
             {
                 Kind = kind, Socket = socket, Ring = Sockets[socket].Ring, Id = nextId++,
-                Health = Balance.Turrets[(int)kind].Health
+                Health = Balance.MaxHealth(kind, 1), Invested = paid < 0 ? cost : paid
             };
             Sockets[socket].Turret = turret;
             Turrets.Add(turret);
@@ -107,16 +113,57 @@ namespace CoreZero
             int cost = Cost(kind);
             if (cost > Flux) return null;
             Flux -= cost;
-            var pod = new Pod { Kind = kind, Position = position, Paid = cost, Life = -1f };
+            var pod = new Pod { Kind = kind, Position = position, Paid = cost, Invested = cost, Life = -1f };
             Pods.Add(pod);
             return pod;
         }
 
         public void ThrowPod(Pod pod, Vector3 velocity) { pod.Velocity = velocity; pod.Life = 6f; }
 
+        public bool CanUpgrade(TurretKind kind, Turret turret) => turret != null && turret.Kind == kind && turret.Level < Balance.MaxLevel;
+
+        public bool Upgrade(Turret turret)
+        {
+            int cost = Cost(turret.Kind);
+            if (turret.Level >= Balance.MaxLevel || cost > Flux) return false;
+            Flux -= cost;
+            Raise(turret, cost);
+            return true;
+        }
+
+        void Raise(Turret turret, int invested)
+        {
+            turret.Level++;
+            turret.Invested += invested;
+            turret.Health = Balance.MaxHealth(turret.Kind, turret.Level);
+            Events.Add(new Fx(FxKind.Deploy, Position(turret)));
+        }
+
+        /// <summary>Between waves a turret can be pulled off its socket, to move or (at 70%) to sell.</summary>
+        public Pod Recall(Turret turret, Vector3 position)
+        {
+            if (Phase != Phase.Briefing && Phase != Phase.Intermission) return null;
+            var pod = new Pod
+            {
+                Kind = turret.Kind, Position = position, Life = -1f, Level = turret.Level, Invested = turret.Invested,
+                Paid = Mathf.RoundToInt(turret.Invested * 0.7f), Condition = turret.Health / Balance.MaxHealth(turret.Kind, turret.Level)
+            };
+            Sockets[turret.Socket].Turret = null;
+            Turrets.Remove(turret);
+            Pods.Add(pod);
+            return pod;
+        }
+
+        public void Scrap(Pod pod)
+        {
+            if (!Pods.Remove(pod)) return;
+            Flux += pod.Paid;
+            Events.Add(new Fx(FxKind.Pickup, pod.Position));
+        }
+
         public void OverchargeTurret(Turret turret)
         {
-            float seconds = Balance.OverdriveSeconds + (Has(Mod.LongOverdrive) ? 10f : 0f);
+            float seconds = Balance.OverdriveSeconds + 10f * Count(Mod.LongOverdrive);
             turret.Overdrive = seconds;
             turret.Silenced = 0f;
             Events.Add(new Fx(FxKind.Deploy, Position(turret)));
@@ -135,7 +182,7 @@ namespace CoreZero
         }
 
         public void RepairTurret(Turret turret, float amount) =>
-            turret.Health = Mathf.Min(Balance.Turrets[(int)turret.Kind].Health, turret.Health + amount);
+            turret.Health = Mathf.Min(Balance.MaxHealth(turret.Kind, turret.Level), turret.Health + amount);
 
         public void RestoreReactor(float amount) => Reactor = Mathf.Min(ReactorMax, Reactor + amount);
 
@@ -164,7 +211,7 @@ namespace CoreZero
             if (Phase != Phase.Draft) return;
             var mod = Offer[Mathf.Clamp(index, 0, 2)];
             Mods.Add(mod);
-            if (mod == Mod.CoreArmour) { ReactorMax += 250f; Reactor = ReactorMax; }
+            if (mod == Mod.CoreArmour) { ReactorMax += 150f; RestoreReactor(250f); }
             Phase = Phase.Briefing;
             PhaseTime = 12f;
             PlanBreaches();
@@ -213,7 +260,7 @@ namespace CoreZero
         public Enemy Spawn(EnemyKind kind, Vector3 position)
         {
             var stats = Balance.Enemies[(int)kind];
-            float scale = 1f + (Wave - 1) * 0.09f;
+            float scale = Mathf.Pow(Balance.HealthGrowth, Wave - 1);
             var enemy = new Enemy
             {
                 Kind = kind, Id = nextId++, Position = position, Health = stats.Health * scale,
@@ -266,7 +313,7 @@ namespace CoreZero
                         Vector3 port = Breaches[random.Next(Breaches.Count)];
                         Spawn(kind, port * (Balance.ShellRadius - 1.5f) +
                                     new Vector3(Range(-1f, 1f), Range(-1f, 1f), Range(-1f, 1f)));
-                        spawnTimer = kind == EnemyKind.Swarmer ? 0.45f : 2f;
+                        spawnTimer = kind == EnemyKind.Swarmer ? Balance.SwarmGap : Balance.HeavyGap;
                     }
                     if (spawnQueue.Count == 0 && Enemies.Count == 0)
                     {
@@ -294,17 +341,15 @@ namespace CoreZero
             spawnTimer = 0f;
             shiftTimer = Wave >= 2 ? 18f : float.MaxValue;
             var wave = new List<EnemyKind>();
-            void Add(EnemyKind kind, int count) { for (int i = 0; i < count; i++) wave.Add(kind); }
-            Add(EnemyKind.Swarmer, 5 + Wave * 2);
-            Add(EnemyKind.Leech, Mathf.Max(0, Wave - 1));
-            Add(EnemyKind.Breacher, Wave >= 4 ? (Wave - 2) / 2 : 0);
-            Add(EnemyKind.Disruptor, Wave >= 5 ? (Wave - 3) / 2 : 0);
+            var counts = Balance.WaveTable[Wave - 1];
+            for (int kind = 0; kind < (int)EnemyKind.Hijacker; kind++)
+                for (int i = 0; i < counts[kind]; i++) wave.Add((EnemyKind)kind);
             for (int i = wave.Count - 1; i > 0; i--)
             {
                 int j = random.Next(i + 1);
                 (wave[i], wave[j]) = (wave[j], wave[i]);
             }
-            if (Wave % 4 == 0) wave.Add(EnemyKind.Hijacker);
+            for (int i = 0; i < counts[(int)EnemyKind.Hijacker]; i++) wave.Add(EnemyKind.Hijacker);
             spawnQueue.Clear();
             foreach (var kind in wave) spawnQueue.Enqueue(kind);
             foreach (var breach in Breaches) Events.Add(new Fx(FxKind.Breach, breach * Balance.ShellRadius, Vector3.zero));
@@ -315,12 +360,12 @@ namespace CoreZero
             Wave++;
             var pool = new List<Mod>();
             foreach (Mod mod in System.Enum.GetValues(typeof(Mod)))
-                if (!Has(mod) || mod == Mod.CoreArmour) pool.Add(mod);
+                if (Count(mod) < Balance.ModCap[(int)mod]) pool.Add(mod);
             for (int i = 0; i < 3; i++)
             {
                 int pick = random.Next(pool.Count);
                 Offer[i] = pool[pick];
-                if (pool.Count > 1) pool.RemoveAt(pick);
+                pool.RemoveAt(pick);
             }
             Phase = Phase.Draft;
         }
@@ -386,7 +431,8 @@ namespace CoreZero
                 float best = 7f;
                 for (int s = 0; s < Sockets.Length; s++)
                 {
-                    if (Sockets[s].Turret != null) continue;
+                    var there = Sockets[s].Turret;
+                    if (there != null && !(pod.Fresh && CanUpgrade(pod.Kind, there))) continue;
                     float d = Vector3.Distance(pod.Position, SocketPosition(s));
                     if (d < best) { best = d; target = s; }
                 }
@@ -395,7 +441,7 @@ namespace CoreZero
                     Vector3 to = SocketPosition(target) - pod.Position;
                     if (to.magnitude < 0.6f || to.magnitude <= pod.Velocity.magnitude * dt + 0.6f)
                     {
-                        PlaceTurret(pod.Kind, target, pod.Paid);
+                        Seat(pod, target);
                         Pods.RemoveAt(i);
                         continue;
                     }
@@ -412,9 +458,18 @@ namespace CoreZero
             }
         }
 
+        void Seat(Pod pod, int socket)
+        {
+            var there = Sockets[socket].Turret;
+            if (there != null) { Raise(there, pod.Invested); return; }
+            var turret = PlaceTurret(pod.Kind, socket, pod.Invested);
+            turret.Level = pod.Level;
+            turret.Health = Balance.MaxHealth(pod.Kind, pod.Level) * pod.Condition;
+        }
+
         void StepPickups(float dt, Vector3 player)
         {
-            float reach = Has(Mod.Magnet) ? 12f : 6f;
+            float reach = 6f + 6f * Count(Mod.Magnet);
             for (int i = Pickups.Count - 1; i >= 0; i--)
             {
                 var p = Pickups[i];
@@ -422,7 +477,7 @@ namespace CoreZero
                 Vector3 pull = to.magnitude < reach ? to.normalized * 9f : -p.Position.normalized * 0.6f;
                 foreach (var t in Turrets)
                     if (t.Kind == TurretKind.Siphon && !t.Disabled &&
-                        Vector3.Distance(Position(t), p.Position) < Balance.Turrets[4].Range)
+                        Vector3.Distance(Position(t), p.Position) < Balance.Reach(t.Kind, t.Level))
                         pull = to.normalized * 6f;
                 p.Velocity = Vector3.Lerp(p.Velocity, pull, 1f - Mathf.Exp(-3f * dt));
                 p.Position += p.Velocity * dt;

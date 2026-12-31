@@ -35,12 +35,7 @@ namespace CoreZero
                         {
                             e.Velocity = ZeroG.Damp(e.Velocity, 3f, dt);
                             e.Position += e.Velocity * dt;
-                            if (e.Timer <= 0f)
-                            {
-                                e.Timer = 2.5f;
-                                Projectiles.Add(new Projectile
-                                { Position = e.Position, Velocity = -e.Position.normalized * 9f, Damage = 22f, Life = 5f, Hostile = true });
-                            }
+                            if (e.Timer <= 0f) FireAt(e);
                         }
                         break;
                     case EnemyKind.Disruptor:
@@ -51,6 +46,23 @@ namespace CoreZero
                         break;
                 }
             }
+        }
+
+        /// <summary>A breacher shells the reactor and the nearest turret by turns.</summary>
+        void FireAt(Enemy e)
+        {
+            e.Timer = 2.5f;
+            Turret target = null;
+            float best = 24f;
+            if (e.Shots++ % 2 == 0)
+                foreach (var t in Turrets)
+                {
+                    float d = Vector3.Distance(Position(t), e.Position);
+                    if (d < best && !Blocked(e.Position, Position(t))) { best = d; target = t; }
+                }
+            Vector3 goal = target != null ? Position(target) : Vector3.zero;
+            Projectiles.Add(new Projectile
+            { Position = e.Position, Velocity = (goal - e.Position).normalized * 9f, Damage = target != null ? 45f : 30f, Life = 5f, Hostile = true, Target = target });
         }
 
         void StepLeech(Enemy e, EnemyStats stats, float dt)
@@ -160,9 +172,9 @@ namespace CoreZero
             }
             foreach (var t in Turrets)
                 if (t.Kind == TurretKind.Siphon && !t.Disabled &&
-                    Vector3.Distance(Position(t), e.Position) < Balance.Turrets[4].Range)
+                    Vector3.Distance(Position(t), e.Position) < Balance.Reach(t.Kind, t.Level))
                 {
-                    speed *= t.Overdrive > 0f ? 0.3f : 0.5f;
+                    speed *= (t.Overdrive > 0f ? 0.3f : 0.5f) - 0.06f * (t.Level - 1);
                     break;
                 }
             e.Velocity = Vector3.Lerp(e.Velocity, desired.normalized * speed, 1f - Mathf.Exp(-2.5f * dt));
@@ -184,14 +196,16 @@ namespace CoreZero
 
         void StepTurrets(float dt)
         {
-            float damageScale = Has(Mod.Calibration) ? 1.25f : 1f;
+            float calibration = 1f + 0.25f * Count(Mod.Calibration);
             foreach (var t in Turrets)
             {
+                float damageScale = calibration * Balance.Damage(t.Level);
                 t.Silenced = Mathf.Max(0f, t.Silenced - dt);
                 t.Overdrive = Mathf.Max(0f, t.Overdrive - dt);
                 t.Cooldown -= dt;
                 if (t.Disabled) continue;
                 var stats = Balance.Turrets[(int)t.Kind];
+                float reach = Balance.Reach(t.Kind, t.Level);
                 bool hot = t.Overdrive > 0f;
                 Vector3 muzzle = Position(t);
 
@@ -200,7 +214,7 @@ namespace CoreZero
                     if (!hot) continue;
                     foreach (var e in Enemies)
                         if ((e.Kind == EnemyKind.Swarmer || e.Kind == EnemyKind.Leech) && !e.Dead &&
-                            Vector3.Distance(e.Position, muzzle) < stats.Range)
+                            Vector3.Distance(e.Position, muzzle) < reach)
                         {
                             e.Position = Vector3.MoveTowards(e.Position, muzzle, 2f * dt);
                             DamageEnemy(e, 30f * damageScale * dt, muzzle);
@@ -209,15 +223,15 @@ namespace CoreZero
                 }
                 if (t.Kind == TurretKind.Aegis) continue;
 
-                var target = Nearest(muzzle, stats.Range);
+                var target = Target(muzzle, reach, piercing: t.Kind == TurretKind.Rail);
                 if (target == null) continue;
                 t.Aim = (target.Position - muzzle).normalized;
 
                 if (t.Kind == TurretKind.Rail && hot)
                 {
                     // Continuous sweeping beam.
-                    Line(muzzle, t.Aim, stats.Range, 0.7f, 60f * damageScale * dt);
-                    Events.Add(new Fx(FxKind.Beam, muzzle, muzzle + t.Aim * stats.Range));
+                    Line(muzzle, t.Aim, reach, 0.7f, 60f * damageScale * dt);
+                    Events.Add(new Fx(FxKind.Beam, muzzle, muzzle + t.Aim * reach));
                     continue;
                 }
                 if (t.Cooldown > 0f) continue;
@@ -237,15 +251,15 @@ namespace CoreZero
                         if (hot) Splash(target.Position, 2.5f, stats.Damage * 0.7f * damageScale);
                         break;
                     case TurretKind.Arc:
-                        Chain(muzzle, target, hot ? 8 : 3, stats.Damage * damageScale, hot);
+                        Chain(muzzle, target, (hot ? 8 : 3) + t.Level - 1, stats.Damage * damageScale, hot);
                         break;
                     case TurretKind.Rail:
-                        Events.Add(new Fx(FxKind.Beam, muzzle, muzzle + t.Aim * stats.Range));
-                        Line(muzzle, t.Aim, stats.Range, 0.6f, stats.Damage * damageScale);
+                        Events.Add(new Fx(FxKind.Beam, muzzle, muzzle + t.Aim * reach));
+                        Line(muzzle, t.Aim, reach, 0.3f, stats.Damage * damageScale);
                         break;
                 }
             }
-            StepFences(dt, damageScale);
+            StepFences(dt, calibration);
         }
 
         /// <summary>Two Arc Pylons that drift close enough form a live lightning fence.</summary>
@@ -260,19 +274,21 @@ namespace CoreZero
                     Vector3 from = Position(a), to = Position(b);
                     if (Vector3.Distance(from, to) > 11f) continue;
                     Events.Add(new Fx(FxKind.Arc, from, to));
-                    Line(from, (to - from).normalized, Vector3.Distance(from, to), 0.8f, 35f * damageScale * dt);
+                    Line(from, (to - from).normalized, Vector3.Distance(from, to), 0.8f, 35f * damageScale * Balance.Damage(Mathf.Min(a.Level, b.Level)) * dt);
                 }
         }
 
-        public Enemy Nearest(Vector3 from, float range)
+        /// <summary>Of the enemies in range, the one nearest the reactor; plates that would stop the shot come last.</summary>
+        public Enemy Target(Vector3 from, float range, bool piercing = false)
         {
             Enemy best = null;
-            float bestD = range;
+            float bestScore = float.MaxValue;
             foreach (var e in Enemies)
             {
-                if (e.Dead) continue;
-                float d = Vector3.Distance(from, e.Position);
-                if (d < bestD && !Blocked(from, e.Position)) { bestD = d; best = e; }
+                if (e.Dead || Vector3.Distance(from, e.Position) >= range || Blocked(from, e.Position)) continue;
+                bool plated = e.Shield && !piercing && Vector3.Dot((from - e.Position).normalized, -e.Position.normalized) > 0.35f;
+                float score = e.Position.magnitude + (plated ? 100f : 0f);
+                if (score < bestScore) { bestScore = score; best = e; }
             }
             return best;
         }
@@ -341,6 +357,8 @@ namespace CoreZero
             {
                 var p = Projectiles[i];
                 Vector3 previous = p.Position;
+                if (p.Hostile && p.Target != null && Sockets[p.Target.Socket].Turret == p.Target) // shells track their turret
+                    p.Velocity = (Position(p.Target) - p.Position).normalized * p.Velocity.magnitude;
                 p.Position += p.Velocity * dt;
                 p.Life -= dt;
                 bool gone = p.Life <= 0f || p.Position.magnitude > Balance.ShellRadius;
@@ -349,11 +367,18 @@ namespace CoreZero
                     foreach (var t in Turrets)
                     {
                         if (t.Kind != TurretKind.Aegis || t.Disabled ||
-                            Vector3.Distance(Position(t), p.Position) > Balance.Turrets[3].Range) continue;
+                            Vector3.Distance(Position(t), p.Position) > Balance.Reach(t.Kind, t.Level)) continue;
                         Events.Add(new Fx(FxKind.Burst, p.Position));
-                        if (t.Overdrive > 0f) { p.Velocity = -p.Velocity; p.Hostile = false; p.Damage = 60f; p.Life = 4f; }
+                        if (t.Overdrive > 0f) { p.Velocity = -p.Velocity; p.Hostile = false; p.Target = null; p.Damage = 60f; p.Life = 4f; }
                         else { DamageTurret(t, p.Damage * 0.3f); gone = true; }
                         break;
+                    }
+                    if (!gone && p.Hostile)
+                    {
+                        Turret hit = null;
+                        foreach (var t in Turrets)
+                            if (Vector3.Distance(Position(t), p.Position) < 0.8f) { hit = t; break; }
+                        if (hit != null) { DamageTurret(hit, p.Damage); gone = true; }
                     }
                     if (!gone && p.Hostile && p.Position.magnitude < Balance.CoreRadius + 0.3f)
                     {

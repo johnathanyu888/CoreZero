@@ -54,7 +54,10 @@ namespace CoreZero
         readonly float[] leverAngle = new float[3];
         ParticleSystem sparks;
         Transform radar, palette;
-        TextMeshPro status, fluxText, coreText;
+        TextMeshPro status, fluxText, coreText, incoming;
+        readonly List<TextMeshPro> marks = new List<TextMeshPro>();
+        readonly List<LineRenderer> offers = new List<LineRenderer>(); // where a held pod can go
+        static readonly string[] EnemyNames = { "SWARM", "LEECH", "BREACHER", "EMP", "HIJACKER" };
         Phase lastPhase;
         GameAudio sound;
         Vector3 cardAnchor;
@@ -92,6 +95,7 @@ namespace CoreZero
             Ui.Text(wrist, "CORE", 0.011f, 0.052f, 0.006f, Ui.Note);
             fluxText = Ui.Text(wrist, "", 0.028f, -0.052f, -0.018f, Ui.Amber);
             coreText = Ui.Text(wrist, "", 0.028f, 0.052f, -0.018f, Ui.Blue);
+            incoming = Ui.Text(wrist, "", 0.0095f, 0f, -0.054f, Color.white, width: 0.21f);
             Ui.Gauge(wrist, new Vector2(0.082f, 0.004f), Ui.Amber, new Vector3(-0.093f, -0.04f, -0.001f), 5);
             coreBar = Ui.Gauge(wrist, new Vector2(0.082f, 0.004f), Color.white, new Vector3(0.011f, -0.04f, -0.001f), 5);
 
@@ -252,6 +256,7 @@ namespace CoreZero
         {
             seen.Clear();
             Turrets(dt);
+            Build();
             Enemies(dt);
             Loose();
             foreach (var pair in live) if (!seen.Contains(pair.Key)) stale.Add(pair.Key);
@@ -298,7 +303,7 @@ namespace CoreZero
                 var go = Get(t, turretModels[(int)t.Kind]);
                 born.TryGetValue(t, out float age);
                 born[t] = age += dt;
-                go.transform.localScale = Vector3.one * (age < 0.5f ? Ui.Back(age * 2f) : 1f); // unfold on deploy
+                go.transform.localScale = Vector3.one * (1f + 0.15f * (t.Level - 1)) * (age < 0.5f ? Ui.Back(age * 2f) : 1f); // unfold on deploy
                 Vector3 up = sim.SocketUp(t.Socket);
                 Vector3 tangent = Vector3.Cross(up, sim.SocketPosition(t.Socket) - sim.Rings[t.Ring].transform.position).normalized;
                 go.transform.SetPositionAndRotation(sim.SocketPosition(t.Socket) + up * 0.12f, Quaternion.LookRotation(tangent, up));
@@ -315,17 +320,48 @@ namespace CoreZero
                 Vector3 muzzle = sim.Position(t);
                 if (t.Silenced > 0f && Random.value < dt * 6f) Arc(muzzle, muzzle + Random.onUnitSphere * 0.7f, Violet, 0.015f);
                 if (t.Leeches > 0 && Random.value < dt * 5f) Arc(muzzle, muzzle + Random.onUnitSphere * 0.5f, Crimson, 0.015f);
-                if (t.Health < Balance.Turrets[(int)t.Kind].Health * 0.5f && Random.value < dt * 3f) Burst(muzzle, 4);
+                if (t.Health < Balance.MaxHealth(t.Kind, t.Level) * 0.5f && Random.value < dt * 3f) Burst(muzzle, 4);
                 if (t.Overdrive > 0f && Random.value < dt * 8f) Arc(muzzle + Vector3.down * 0.4f, muzzle + Random.onUnitSphere * 0.8f, Gold, 0.02f);
                 if (t.Kind == TurretKind.Aegis && !t.Disabled && Random.value < dt * 5f)
                 {
                     // Dome shimmer: short arcs of latitude on the shield sphere.
-                    Vector3 a = Random.onUnitSphere * Balance.Turrets[3].Range;
+                    Vector3 a = Random.onUnitSphere * Balance.Reach(t.Kind, t.Level);
                     Segment(muzzle + a, muzzle + Quaternion.AngleAxis(14f, Vector3.up) * a, t.Overdrive > 0f ? Gold : Cyan, 0.05f, 0.5f, 1f);
                 }
                 if (t.Kind == TurretKind.Siphon && !t.Disabled && Random.value < dt * 10f)
                     foreach (var e in sim.Enemies)
-                        if (Vector3.Distance(e.Position, muzzle) < Balance.Turrets[4].Range) Segment(muzzle, e.Position, Cyan, 0.012f, 0.1f, 0.2f);
+                        if (Vector3.Distance(e.Position, muzzle) < Balance.Reach(t.Kind, t.Level)) Segment(muzzle, e.Position, Cyan, 0.012f, 0.1f, 0.2f);
+            }
+        }
+
+        /// <summary>Level tags over upgraded turrets, and rings showing where a held pod can go.</summary>
+        void Build()
+        {
+            int n = 0;
+            foreach (var t in sim.Turrets)
+            {
+                if (t.Level < 2) continue;
+                if (n == marks.Count) marks.Add(Draw.Label(transform, 0.45f, Gold));
+                var mark = marks[n++];
+                mark.gameObject.SetActive(true);
+                mark.text = t.Level == 2 ? "MK II" : "MK III";
+                mark.transform.position = sim.Position(t) + sim.SocketUp(t.Socket) * 1.1f;
+                mark.transform.rotation = Quaternion.LookRotation(mark.transform.position - head.position);
+            }
+            for (int i = n; i < marks.Count; i++) marks[i].gameObject.SetActive(false);
+
+            Pod held = null;
+            foreach (var pod in sim.Pods) if (pod.Life < 0f) held = pod;
+            while (offers.Count < sim.Sockets.Length) offers.Add(Draw.Circle(transform, glow, 0.9f, 0.06f, Cyan, Quaternion.identity, 32));
+            for (int i = 0; i < offers.Count; i++)
+            {
+                var there = sim.Sockets[i].Turret;
+                bool upgrade = held != null && held.Fresh && sim.CanUpgrade(held.Kind, there);
+                offers[i].enabled = held != null && (there == null || upgrade);
+                if (!offers[i].enabled) continue;
+                Draw.Tint(offers[i], upgrade ? Gold : Cyan);
+                offers[i].transform.SetPositionAndRotation(sim.SocketPosition(i) + sim.SocketUp(i) * 0.2f,
+                    Quaternion.LookRotation(sim.SocketUp(i)));
             }
         }
 
@@ -567,8 +603,23 @@ namespace CoreZero
                 _ => "CORE LOST",
             };
             status.text = line;
+            incoming.text = sim.Phase switch
+            {
+                Phase.Briefing or Phase.Draft => Incoming(sim.Wave),
+                Phase.Intermission when sim.Wave < Balance.Waves => Incoming(sim.Wave + 1),
+                _ => "",
+            };
             fluxText.text = sim.Flux.ToString();
             coreText.text = now.Item5 + "%";
+        }
+
+        static string Incoming(int wave)
+        {
+            var counts = Balance.WaveTable[wave - 1];
+            string text = "NEXT";
+            for (int i = 0; i < counts.Length; i++)
+                if (counts[i] > 0) text += $"  {counts[i]} {EnemyNames[i]}";
+            return text;
         }
 
         void Palette(float dt)
