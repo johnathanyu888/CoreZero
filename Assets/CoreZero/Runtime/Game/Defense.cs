@@ -115,8 +115,8 @@ namespace CoreZero
         {
             Vector3 forward = Vector3.ProjectOnPlane(player.head.forward, Vector3.up);
             var yaw = Quaternion.LookRotation(forward.sqrMagnitude > 0.01f ? forward : Vector3.forward);
-            Vector3 local = tool == Tool.Sidearm ? new Vector3(0.26f, -0.72f, -0.04f) :
-                tool == Tool.Saber ? new Vector3(-0.26f, -0.72f, -0.04f) : new Vector3(0.26f, -0.16f, -0.18f);
+            Vector3 local = tool == Tool.Sidearm ? new Vector3(0.24f, -0.55f, 0.06f) :
+                tool == Tool.Saber ? new Vector3(-0.24f, -0.55f, 0.06f) : new Vector3(0.26f, -0.16f, -0.18f);
             return player.head.position + yaw * local;
         }
 

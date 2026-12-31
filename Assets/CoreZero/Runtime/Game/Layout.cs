@@ -73,9 +73,9 @@ namespace CoreZero
             new Box(new Vector3(7f, 0f, 9f), new Vector3(1f, 2f, 1f)),
             new Box(new Vector3(5.5f, 5f, 17f), new Vector3(1.5f, 0.75f, 1.5f)),
             new Box(new Vector3(5.5f, -5f, 17f), new Vector3(1.5f, 0.75f, 1.5f)),
-            new Box(new Vector3(7f, 1.5f, 26f), new Vector3(1.25f, 1.25f, 1.25f)),
+            new Box(new Vector3(7.5f, 0.5f, 26f), new Vector3(1.25f, 1.25f, 1.25f)),
             new Box(new Vector3(3.5f, -4f, 31f), new Vector3(1.25f, 1f, 1.25f)),
-            new Box(new Vector3(8f, -1f, 38f), new Vector3(0.75f, 3f, 1f)),
+            new Box(new Vector3(7.5f, -1f, 38f), new Vector3(0.75f, 3f, 1f)),
             new Box(new Vector3(4f, 4.5f, 43f), new Vector3(2f, 0.75f, 1f)));
 
         /// <summary>Openings in the order they unlock: where enemies appear, and which way is in.</summary>

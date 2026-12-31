@@ -88,7 +88,7 @@ namespace CoreZero
         };
 
         /// <summary>After round ten health climbs faster than weapons can follow: the player has to join the fight.</summary>
-        public const float HealthGrowth = 1.112f, LateGrowth = 1.14f, SwarmGap = 0.6f, HeavyGap = 1.6f;
+        public const float HealthGrowth = 1.112f, LateGrowth = 1.15f, SwarmGap = 0.6f, HeavyGap = 1.6f;
 
         /// <summary>Enemy health grows each wave; the player's blaster and cells keep partial pace.</summary>
         public const float PlayerGrowth = 1.09f;

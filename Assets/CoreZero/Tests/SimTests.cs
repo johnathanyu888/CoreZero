@@ -157,24 +157,29 @@ namespace CoreZero.Tests
             }
         }
 
-        /// <summary>From where the player starts, a fully armed arena still shows both far openings.</summary>
+        /// <summary>From where the player starts, a fully armed arena still shows every opening and most of each path.</summary>
         [Test]
-        public void ArmedObstaclesLeaveTheFarOpeningsInSight()
+        public void ArmedObstaclesLeaveOpeningsAndPathsInSight()
         {
             var sim = NewSim();
             foreach (var m in Bot.Mounts) sim.PlaceTurret(TurretKind.Repeater, m.at, m.up, Core.Kinetic, 0);
+            bool Seen(Vector3 eye, Vector3 to)
+            {
+                if (Layout.Obstacles.Any(b => b.Crosses(eye, to))) return false;
+                Vector3 line = to - eye;
+                return sim.Turrets.All(t => Vector3.Distance(eye + line * Mathf.Clamp01(Vector3.Dot(t.Position - eye, line) / line.sqrMagnitude), t.Position) > 0.7f);
+            }
             foreach (var eye in new[] { new Vector3(0f, 0.3f, 4.6f), new Vector3(0f, 3f, 24f) })
-                foreach (int opening in new[] { 0, 1 })
-                {
-                    Vector3 to = Layout.Openings[opening].at;
-                    Assert.IsFalse(Layout.Obstacles.Any(b => b.Crosses(eye, to)), $"blocks hide opening {opening} from {eye}");
-                    foreach (var t in sim.Turrets)
-                    {
-                        Vector3 line = to - eye;
-                        float along = Mathf.Clamp01(Vector3.Dot(t.Position - eye, line) / line.sqrMagnitude);
-                        Assert.Greater(Vector3.Distance(eye + line * along, t.Position), 0.7f, $"weapon at {t.At} hides opening {opening} from {eye}");
-                    }
-                }
+                foreach (var (mouth, _) in Layout.Openings) Assert.IsTrue(Seen(eye, mouth), $"{mouth} is hidden from {eye}");
+            foreach (var (mouth, _) in Layout.Openings)
+            {
+                var path = new System.Collections.Generic.List<Vector3>();
+                sim.Flow.Trace(mouth, path);
+                var points = Enumerable.Range(1, path.Count - 1)
+                    .SelectMany(i => Enumerable.Range(0, 8).Select(k => Vector3.Lerp(path[i - 1], path[i], k / 8f))).ToArray();
+                float share = points.Count(p => !Layout.Obstacles.Any(b => b.Crosses(new Vector3(0f, 3f, 4.6f), p))) / (float)points.Length;
+                Assert.Greater(share, 0.6f, $"path from {mouth} mostly hidden");
+            }
         }
 
         // ---------------------------------------------------------------- enemies
@@ -614,6 +619,35 @@ namespace CoreZero.Tests
             match.player.transform.position = new Vector3(0f, 0f, 4.6f);
             Reach(match, defense.detonator.position + Vector3.up * 0.07f, false);
             Assert.AreEqual(0, sim.Turrets.Count);
+        }
+
+        [Test]
+        public void HandsDrawTheGunAndTheSaber()
+        {
+            var (match, defense) = Arena();
+            var sim = defense.Sim;
+            void Right(Vector3 world, bool grip, bool trigger)
+            {
+                var hand = new HandInput { position = match.player.transform.InverseTransformPoint(world), rotation = Quaternion.identity, grip = grip, trigger = trigger };
+                match.Step(Dt, Idle(-0.3f), hand);
+            }
+            Vector3 aim = defense.player.head.position + new Vector3(0.3f, 0f, 0.3f);
+            Right(defense.Holster(Tool.Sidearm), false, false);
+            Right(defense.Holster(Tool.Sidearm), true, false);
+            Assert.AreEqual(Tool.Sidearm, defense.Hands[1].Tool);
+            Right(aim, true, true);
+            Assert.Greater(sim.Projectiles.Count, 0, "trigger fires");
+            Right(aim, false, false);
+
+            Right(defense.Holster(Tool.Saber), false, false);
+            Right(defense.Holster(Tool.Saber), true, false);
+            Assert.AreEqual(Tool.Saber, defense.Hands[1].Tool);
+            var e = sim.Spawn(EnemyKind.Warden, aim + Vector3.forward * 0.6f);
+            e.Stun = 99f;
+            float health = e.Health;
+            for (int i = 0; i < 20; i++) Right(aim, true, true);
+            Assert.IsTrue(sim.SaberLit);
+            Assert.Less(e.Health, health, "the blade cuts");
         }
 
         [Test]

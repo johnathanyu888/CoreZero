@@ -82,7 +82,10 @@ namespace CoreZero
                 item.Model.transform.localPosition = Vector3.zero;
                 item.Model.transform.localScale = Vector3.one * scale;
             }
-            if (text > 0f) item.Label = Label(item.Node, new Vector3(0f, -0.035f, 0.075f), text, 0.14f);
+            // Shelf labels hang just in front of and below their shelf (see shop_bench in build_models.py); bench labels sit by the item.
+            var label = at.y > 0.6f ? new Vector3(0f, 0.625f - at.y, -0.066f - at.z) :
+                at.y > 0.3f ? new Vector3(0f, 0.325f - at.y, -0.066f - at.z) : new Vector3(0f, -0.035f, 0.075f);
+            if (text > 0f) item.Label = Label(item.Node, label, text, 0.14f);
             items.Add(item);
             return item;
         }

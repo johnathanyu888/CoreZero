@@ -19,7 +19,7 @@ namespace CoreZero.Tests
             foreach (var plan in plans)
             {
                 report.Append(plan.name);
-                for (int seed = 1; seed <= 3; seed++)
+                for (int seed = 1; seed <= (plan.name.StartsWith("mixed") ? 10 : 3); seed++)
                 {
                     var sim = NewSim(seed);
                     var health = new System.Collections.Generic.Dictionary<Turret, float>();
@@ -29,9 +29,9 @@ namespace CoreZero.Tests
                     {
                         if (tick % 45 == 0)
                         {
+                            if (plan.fight) Bot.Arm(sim);
                             Bot.Act(sim, plan.order);
                             foreach (var p in sim.Pickups.ToArray()) sim.CollectFlux(p);
-                            if (plan.fight) Bot.Arm(sim);
                             if (plan.fight && sim.Phase == Phase.Combat) Bot.Fight(sim);
                         }
                         health = sim.Turrets.ToDictionary(t => t, t => t.Health);

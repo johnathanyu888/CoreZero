@@ -48,7 +48,7 @@ Tests: Window > General > Test Runner > EditMode.
 
 - The simulation runs in one `Update` loop with analytic collision, not Rigidbodies, so a gripped surface cannot jitter against the camera.
 - Input uses the Input System directly, not the XR Interaction Toolkit.
-- Materials are baked into vertex colours instead of ORM texture maps, to keep draw calls low (about 44 in the editor, mono).
+- Materials are baked into vertex colours instead of ORM texture maps, to keep draw calls low.
 - Sound is synthesised and uses Unity's 3D panning, without HRTF. It has not been checked by ear.
 - Energy Cells restore the reactor directly; there are no separate shield pylons.
 - Simplified: enemy and effect views are pooled, but the combat loop is not allocation-free, and enemy steering is not Burst-jobified.
