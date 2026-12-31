@@ -353,6 +353,8 @@ namespace CoreZero
                         band.name = "band";
                         band.SetActive(true);
                         band.transform.localPosition = Vector3.zero;
+                        // The Aegis has its own hoop at the usual radius, so its core ring goes outside it.
+                        if (t.Kind == TurretKind.Aegis) band.transform.localScale = Vector3.one * 1.3f;
                     }
                     Tint(go, Content.CoreColours[(int)t.Core]);
                 }

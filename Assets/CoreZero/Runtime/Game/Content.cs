@@ -51,8 +51,9 @@ namespace CoreZero
 
         public static readonly Color[] CoreColours =
         {
-            new Color(0.75f, 0.85f, 0.9f), new Color(1f, 0.45f, 0.05f), new Color(0.3f, 0.7f, 1f), new Color(0.6f, 0.45f, 1f),
-            new Color(0.4f, 1f, 0.2f), new Color(0.35f, 0.1f, 0.9f), new Color(1f, 0.2f, 0.8f), new Color(1f, 0.95f, 0.6f), new Color(1f, 0.75f, 0.1f),
+            // Saturated and far apart: pale ones all read as white once lit.
+            new Color(0.15f, 0.85f, 0.9f), new Color(1f, 0.2f, 0.02f), new Color(0.12f, 0.3f, 1f), new Color(1f, 0.9f, 0.02f),
+            new Color(0.25f, 1f, 0.08f), new Color(0.4f, 0.04f, 0.75f), new Color(1f, 0.08f, 0.65f), Color.white, new Color(0.85f, 0.45f, 0.03f),
         };
         public static readonly Color[] TraitColours =
         {
