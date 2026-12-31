@@ -115,7 +115,7 @@ namespace CoreZero
             else if (fireCooldown[i] <= 0f)
             {
                 fireCooldown[i] = 0.16f;
-                Sim.FireBolt(world + forward * 0.1f, forward, Amplified > 0f ? 27f : 9f);
+                Sim.FireBolt(world + forward * 0.1f, forward, Balance.BoltDamage * (Amplified > 0f ? 3f : 1f));
             }
         }
 

@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace CoreZero.Tests
 {
-    public class SimTests
+    public partial class SimTests
     {
         const float Dt = 1f / 45f;
         static readonly Vector3 FarAway = new Vector3(0f, 0f, -20f);
@@ -379,6 +379,13 @@ namespace CoreZero.Tests
             sim.ThrowPod(pod, Vector3.zero);
             for (int i = 0; i < 200; i++) match.Step(Dt, idle, right);
             Assert.AreEqual(2, seated.Level);
+        }
+
+        [Test]
+        public void TheBlasterStillCountsOnTheLastWave()
+        {
+            float health = Balance.Enemies[(int)EnemyKind.Swarmer].Health * Balance.HealthScale(Balance.Waves);
+            Assert.LessOrEqual(health / (Balance.BoltDamage * Balance.PlayerScale(Balance.Waves)), 6f);
         }
 
         [Test]

@@ -57,7 +57,7 @@ namespace CoreZero
         TextMeshPro status, fluxText, coreText, incoming;
         readonly List<TextMeshPro> marks = new List<TextMeshPro>();
         readonly List<LineRenderer> offers = new List<LineRenderer>(); // where a held pod can go
-        static readonly string[] EnemyNames = { "SWARM", "LEECH", "BREACHER", "EMP", "HIJACKER" };
+        static readonly string[] EnemyNames = { "SWARM", "LEECH", "BREACH", "EMP", "HIJACK" };
         Phase lastPhase;
         GameAudio sound;
         Vector3 cardAnchor;
@@ -89,13 +89,13 @@ namespace CoreZero
             dots = BuildDots();
             // Wrist screen: the Echo lobby terminal, teal title over two underlined numbers.
             wrist = Ui.Node("Wrist Panel", radar, new Vector3(0f, 0.16f, 0f));
-            Ui.Terminal(wrist, 0.23f, 0.13f, Ui.Screen);
+            Ui.Terminal(wrist, 0.23f, 0.145f, Ui.Screen);
             status = Ui.Text(wrist, "", 0.017f, 0f, 0.031f, Ui.TealBright);
             Ui.Text(wrist, "FLUX", 0.011f, -0.052f, 0.006f, Ui.Note);
             Ui.Text(wrist, "CORE", 0.011f, 0.052f, 0.006f, Ui.Note);
             fluxText = Ui.Text(wrist, "", 0.028f, -0.052f, -0.018f, Ui.Amber);
             coreText = Ui.Text(wrist, "", 0.028f, 0.052f, -0.018f, Ui.Blue);
-            incoming = Ui.Text(wrist, "", 0.0095f, 0f, -0.054f, Color.white, width: 0.21f);
+            incoming = Ui.Text(wrist, "", 0.0095f, 0f, -0.055f, Color.white, width: 0.22f);
             Ui.Gauge(wrist, new Vector2(0.082f, 0.004f), Ui.Amber, new Vector3(-0.093f, -0.04f, -0.001f), 5);
             coreBar = Ui.Gauge(wrist, new Vector2(0.082f, 0.004f), Color.white, new Vector3(0.011f, -0.04f, -0.001f), 5);
 
@@ -345,7 +345,8 @@ namespace CoreZero
                 var mark = marks[n++];
                 mark.gameObject.SetActive(true);
                 mark.text = t.Level == 2 ? "MK II" : "MK III";
-                mark.transform.position = sim.Position(t) + sim.SocketUp(t.Socket) * 1.1f;
+                Vector3 over = sim.Position(t) + Vector3.up * 0.9f; // above and in front, even for turrets hanging under a ring
+                mark.transform.position = over + (head.position - over).normalized * 0.6f;
                 mark.transform.rotation = Quaternion.LookRotation(mark.transform.position - head.position);
             }
             for (int i = n; i < marks.Count; i++) marks[i].gameObject.SetActive(false);
@@ -617,8 +618,9 @@ namespace CoreZero
         {
             var counts = Balance.WaveTable[wave - 1];
             string text = "NEXT";
+            int shown = 0;
             for (int i = 0; i < counts.Length; i++)
-                if (counts[i] > 0) text += $"  {counts[i]} {EnemyNames[i]}";
+                if (counts[i] > 0) text += (shown++ == 3 ? "\n" : "  ") + $"{counts[i]} {EnemyNames[i]}";
             return text;
         }
 

@@ -230,7 +230,7 @@ namespace CoreZero
                 if (t.Kind == TurretKind.Rail && hot)
                 {
                     // Continuous sweeping beam.
-                    Line(muzzle, t.Aim, reach, 0.7f, 60f * damageScale * dt);
+                    Line(muzzle, t.Aim, reach, 0.7f, 60f * damageScale * dt, Balance.RailFalloff);
                     Events.Add(new Fx(FxKind.Beam, muzzle, muzzle + t.Aim * reach));
                     continue;
                 }
@@ -255,7 +255,7 @@ namespace CoreZero
                         break;
                     case TurretKind.Rail:
                         Events.Add(new Fx(FxKind.Beam, muzzle, muzzle + t.Aim * reach));
-                        Line(muzzle, t.Aim, reach, 0.3f, stats.Damage * damageScale);
+                        Line(muzzle, t.Aim, reach, 0.3f, stats.Damage * damageScale, Balance.RailFalloff);
                         break;
                 }
             }
@@ -301,15 +301,22 @@ namespace CoreZero
             return (from + d * t).magnitude < Balance.CoreRadius * 0.95f;
         }
 
-        void Line(Vector3 from, Vector3 direction, float length, float width, float damage)
+        /// <summary>Hits everything along a segment, nearest first; each body passed through can soak up some of the shot.</summary>
+        void Line(Vector3 from, Vector3 direction, float length, float width, float damage, float falloff = 1f)
         {
-            for (int i = Enemies.Count - 1; i >= 0; i--)
+            var hits = new List<(float along, Enemy enemy)>();
+            foreach (var e in Enemies)
             {
-                var e = Enemies[i];
                 float t = Vector3.Dot(e.Position - from, direction);
-                if (t < 0f || t > length) continue;
+                if (e.Dead || t < 0f || t > length) continue;
                 if (Vector3.Distance(from + direction * t, e.Position) < width + Balance.Enemies[(int)e.Kind].Radius)
-                    DamageEnemy(e, damage, from, piercing: true);
+                    hits.Add((t, e));
+            }
+            hits.Sort((a, b) => a.along.CompareTo(b.along));
+            foreach (var (_, e) in hits)
+            {
+                DamageEnemy(e, damage, from, piercing: true);
+                damage *= falloff;
             }
         }
 
@@ -347,7 +354,7 @@ namespace CoreZero
 
         public void FireBolt(Vector3 from, Vector3 direction, float damage)
         {
-            Projectiles.Add(new Projectile { Position = from, Velocity = direction.normalized * 35f, Damage = damage, Life = 1.6f });
+            Projectiles.Add(new Projectile { Position = from, Velocity = direction.normalized * 35f, Damage = damage * Balance.PlayerScale(Wave), Life = 1.6f });
             Events.Add(new Fx(FxKind.Bolt, from, from + direction));
         }
 
@@ -369,7 +376,7 @@ namespace CoreZero
                         if (t.Kind != TurretKind.Aegis || t.Disabled ||
                             Vector3.Distance(Position(t), p.Position) > Balance.Reach(t.Kind, t.Level)) continue;
                         Events.Add(new Fx(FxKind.Burst, p.Position));
-                        if (t.Overdrive > 0f) { p.Velocity = -p.Velocity; p.Hostile = false; p.Target = null; p.Damage = 60f; p.Life = 4f; }
+                        if (t.Overdrive > 0f) { p.Velocity = -p.Velocity; p.Hostile = false; p.Target = null; p.Damage = 60f * Balance.PlayerScale(Wave); p.Life = 4f; }
                         else { DamageTurret(t, p.Damage * 0.3f); gone = true; }
                         break;
                     }
@@ -422,8 +429,8 @@ namespace CoreZero
                 if (e.Dead || Vector3.Distance(position, e.Position) > Balance.Enemies[(int)e.Kind].Radius + 0.5f) continue;
                 e.Shield = false;
                 e.Stun = 2.5f;
-                DamageEnemy(e, 80f, position, piercing: true);
-                Splash(position, 4f, 40f);
+                DamageEnemy(e, 80f * Balance.PlayerScale(Wave), position, piercing: true);
+                Splash(position, 4f, 40f * Balance.PlayerScale(Wave));
                 return true;
             }
             return false;

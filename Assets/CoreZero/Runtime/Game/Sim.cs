@@ -260,7 +260,7 @@ namespace CoreZero
         public Enemy Spawn(EnemyKind kind, Vector3 position)
         {
             var stats = Balance.Enemies[(int)kind];
-            float scale = Mathf.Pow(Balance.HealthGrowth, Wave - 1);
+            float scale = Balance.HealthScale(Wave);
             var enemy = new Enemy
             {
                 Kind = kind, Id = nextId++, Position = position, Health = stats.Health * scale,

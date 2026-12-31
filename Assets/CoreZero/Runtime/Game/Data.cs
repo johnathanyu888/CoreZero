@@ -76,6 +76,12 @@ namespace CoreZero
         };
         public const float HealthGrowth = 1.23f, SwarmGap = 0.7f, HeavyGap = 2.2f;
 
+        /// <summary>Enemy health grows each wave; the player's blaster and cells keep partial pace.</summary>
+        public const float PlayerGrowth = 1.15f;
+        public static float HealthScale(int wave) => Mathf.Pow(HealthGrowth, wave - 1);
+        public static float PlayerScale(int wave) => Mathf.Pow(PlayerGrowth, wave - 1);
+        public const float BoltDamage = 9f, RailFalloff = 0.5f;
+
         public const int Waves = 12;
         public const float ReactorHealth = 1000f;
         public const int StartingFlux = 160;
