@@ -213,6 +213,9 @@ namespace CoreZero.Tests
                 // The muzzle must really be in front, not behind.
                 var bounds = pitch.GetComponent<MeshFilter>().sharedMesh.bounds;
                 Assert.Greater(bounds.center.z, 0f, kind + " barrel points backwards");
+                Vector3 pivot = model.InverseTransformPoint(pitch.position) / 1f;
+                Assert.Less(new Vector2(pivot.x, pivot.z).magnitude, 0.05f, kind + " barrel is off its mount");
+                Assert.Greater(pivot.y, 0.5f, kind + " barrel hangs below its mount");
                 sim.Enemies.Clear();
             }
         }

@@ -254,6 +254,14 @@ namespace CoreZero.EditorTools
                     baked[source] = mesh = Bake($"{name}_{filter.name}", name == "Reactor", new[] { (filter, Matrix4x4.identity) });
                 Assign(filter, mesh, filter.GetComponent<MeshRenderer>());
             }
+            // Blender's FBX export leaves a grandchild's transform in Blender axes: barrels hung below their mounts.
+            var yaw = go.transform.Find("Yaw");
+            var pitch = yaw != null ? yaw.Find("Pitch") : null;
+            if (pitch != null)
+            {
+                pitch.localPosition = new Vector3(0f, pitch.localPosition.z - yaw.localPosition.y, 0f);
+                pitch.localRotation = Quaternion.identity;
+            }
             return go;
         }
 

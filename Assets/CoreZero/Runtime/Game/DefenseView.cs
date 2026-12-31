@@ -671,6 +671,7 @@ namespace CoreZero
             foreach (var b in sim.Breaches) Dot(n++, b * Balance.ShellRadius, new Color(1f, 0.1f, 0.2f, 0.6f), 0.01f);
             dots.SetParticles(blips, Mathf.Min(n, blips.Length));
             wrist.rotation = Quaternion.LookRotation(wrist.position - head.position);
+            wrist.gameObject.SetActive(!defense.PaletteOpen); // the palette takes its place, flux and all
 
             float health = sim.Reactor / sim.ReactorMax;
             coreBar.localScale = new Vector3(Mathf.Max(0.001f, health), 1f, 1f);
@@ -733,7 +734,7 @@ namespace CoreZero
             if (now.Equals(shownPalette)) return;
             shownPalette = now;
             var core = defense.SelectedCore;
-            coreLabel.text = $"{Content.CoreNames[(int)core]} CORE: {Content.CoreText[(int)core]}";
+            coreLabel.text = $"FLUX {sim.Flux}   {Content.CoreNames[(int)core]} CORE: {Content.CoreText[(int)core]}";
             coreLabel.color = Content.CoreColours[(int)core];
             for (int k = 0; k < slotCosts.Length; k++)
             {

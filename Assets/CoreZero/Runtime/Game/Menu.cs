@@ -238,7 +238,7 @@ namespace CoreZero
                     {
                         { "GRIP", "push off, cells, leeches" }, { "TRIGGER", "blaster; repair a turret" },
                         { "X / A", "wrist thruster" }, { "Y / B", "boost where you look" }, { "BOTH STICKS", "click to brake" },
-                        { "RIGHT STICK", "turn" }, { "LEFT STICK UP", "palette: grab and throw" },
+                        { "RIGHT STICK", "turn" }, { "LEFT STICK UP", "palette: ring picks core" },
                         { "POD ON A TWIN", "upgrade that turret" }, { "GRIP A TURRET", "move it between waves" },
                         { "POD TO PALETTE", "sell or cancel" }, { "THROW A CELL", "overdrive or mend core" }, { "MENU", "pause (or stick down)" },
                     };
