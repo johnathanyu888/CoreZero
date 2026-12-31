@@ -61,7 +61,7 @@ namespace CoreZero
         static readonly float[] LevelScale = { 1f, 1.6f, 2.2f };
         public static float Damage(int level) => LevelScale[level - 1];
 
-        public const float HealthGrowth = 1.117f, SwarmGap = 0.6f, HeavyGap = 1.6f;
+        public const float HealthGrowth = 1.112f, SwarmGap = 0.6f, HeavyGap = 1.6f;
 
         /// <summary>Enemy health grows each wave; the player's blaster and cells keep partial pace.</summary>
         public const float PlayerGrowth = 1.09f;

@@ -491,7 +491,8 @@ namespace CoreZero
                 if (i >= Mines.Count) continue;
                 var m = Mines[i];
                 m.Velocity = ZeroG.Damp(m.Velocity, 1.2f, dt);
-                var near = Target(m.Position, 9f, piercing: true); // magnetic: creeps after anything close
+                // Magnetic: creeps after anything within two reaches, so none sits forever just short of a parked breacher.
+                var near = Target(m.Position, 2f * Reach(m.Owner), piercing: true);
                 if (near != null) m.Velocity = Vector3.Lerp(m.Velocity, (near.Position - m.Position).normalized * 6f, 1f - Mathf.Exp(-3f * dt));
                 m.Position += m.Velocity * dt;
                 foreach (var e in Enemies)

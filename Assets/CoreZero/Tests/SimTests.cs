@@ -162,16 +162,26 @@ namespace CoreZero.Tests
             var idle = new HandInput { rotation = Quaternion.identity, position = new Vector3(-0.3f, -0.2f, 0.3f), stickY = 1f };
             var right = new HandInput { rotation = Quaternion.identity, position = new Vector3(0.3f, -0.2f, 0.3f) };
             match.Step(Dt, idle, right);
+            // Touch the cryo ring first: the card taken after it must build a cryo tower.
+            right.position = match.player.transform.InverseTransformPoint(defense.view.PaletteOrbs[(int)Core.Cryo].position);
+            right.grip = true;
+            match.Step(Dt, idle, right);
+            Assert.AreEqual(Core.Cryo, defense.SelectedCore);
+            Assert.AreEqual(0, defense.Sim.Pods.Count, "a ring is not a purchase");
+            right.grip = false;
+            match.Step(Dt, idle, right);
             right.position = match.player.transform.InverseTransformPoint(defense.PaletteSlots[0].position);
             match.Step(Dt, idle, right);
             right.grip = true;
             match.Step(Dt, idle, right);
             Assert.AreEqual(1, defense.Sim.Pods.Count, "grip on a palette pod takes it");
-            Assert.AreEqual(Balance.StartingFlux - 40, defense.Sim.Flux);
+            Assert.AreEqual(Balance.StartingFlux - defense.Sim.Cost(TurretKind.Repeater, Core.Cryo), defense.Sim.Flux);
+            Assert.AreEqual(Core.Cryo, defense.Sim.Pods[0].Core);
             Assert.IsNull(match.player.GrabbedSurface);
             right.grip = false;
             for (int i = 0; i < 400; i++) match.Step(Dt, idle, right);
             Assert.AreEqual(0, defense.Sim.Pods.Count, "pod either deploys or is refunded");
+            foreach (var turret in defense.Sim.Turrets) Assert.AreEqual(Core.Cryo, turret.Core);
         }
 
         [Test]
@@ -460,6 +470,84 @@ namespace CoreZero.Tests
             Assert.Greater(sim.MaxHealth(turret), health);
             Assert.Less(sim.Cost(TurretKind.Repeater), cost);
             Assert.AreEqual(sim.MaxHealth(turret), turret.Health, 0.01f, "more armour, same damage share");
+        }
+
+        /// <summary>A short fixed fight round one tower; the string is everything an upgrade could have changed.</summary>
+        string Fight(TurretKind frame, Core core, int upgrade)
+        {
+            var sim = NewSim();
+            if (upgrade >= 0) sim.Take(upgrade);
+            var turret = sim.PlaceTurret(frame, 0, 0, core);
+            sim.DamageReactor(400f); // room for mending to show
+            Vector3 muzzle = sim.Position(turret), outward = muzzle.normalized, side = Vector3.Cross(outward, Vector3.up).normalized;
+            var foes = new System.Collections.Generic.List<Enemy>();
+            foes.Add(sim.Spawn(EnemyKind.Swarmer, muzzle + outward * 1.2f)); // something to kill at once
+            for (int i = 0; i < 24; i++)
+            {
+                var kind = i % 8 == 0 ? EnemyKind.Breacher : i % 2 == 0 ? EnemyKind.Swarmer : EnemyKind.Warden;
+                var e = sim.Spawn(kind, muzzle + outward * (2f + i * 0.7f) + side * (i % 5 - 2), i % 3 == 0 ? Trait.Shielded : Trait.Standard);
+                if (kind != EnemyKind.Swarmer) e.Health = e.MaxHealth = 100000f; // swarmers die, so salvage shows
+                foes.Add(e);
+            }
+            var log = new System.Text.StringBuilder($"{sim.Cost(frame, core)} {sim.MaxHealth(turret)} {sim.Reach(turret)} ");
+            for (int step = 0; step < 60; step++)
+            {
+                float health = 0f;
+                for (int k = 0; k < 5; k++) // topped back up often enough that no shelling finishes it
+                {
+                    turret.Health = sim.MaxHealth(turret) * 0.7f; // short of full, so repairs show
+                    if (frame == TurretKind.Aegis) turret.Overdrive = 1f; // only an overdriven dome reflects
+                    Run(sim, 0.1f);
+                    health += turret.Health;
+                }
+                log.Append($"{foes.Sum(e => e.Dead ? 0f : e.Health):0} {foes.Sum(e => e.Barrier):0} {foes.Count(e => e.Dead)} {foes.Sum(e => e.Position.magnitude):0.0} {sim.Reactor:0.0} {sim.Flux} {health:0.0} " +
+                    $"{sim.Mines.Count} {turret.Drones.Count} {sim.Projectiles.Count} {foes.Count(e => e.Stun > 0f)} {foes.Sum(e => e.Burn):0} {foes.Sum(e => e.BurnTime):0.0} " +
+                    $"{foes.Sum(e => e.Chill):0.0} {foes.Sum(e => e.Exposed):0.0} {foes.Sum(e => e.Revealed):0.0} {foes.Sum(e => e.SalvageBonus):0.0};");
+            }
+            TearDown();
+
+            // Then a quiet room (all inside the opening briefing): a few helpless bodies to finish off,
+            // and time for a mine layer to reach its limit.
+            sim = NewSim();
+            if (upgrade >= 0) sim.Take(upgrade);
+            turret = sim.PlaceTurret(frame, 0, 0, core);
+            sim.DamageReactor(400f);
+            muzzle = sim.Position(turret); outward = muzzle.normalized;
+            for (int i = 0; i < 6; i++) sim.Spawn(EnemyKind.Swarmer, muzzle + outward * (2f + i * 0.4f)).Stun = 999f;
+            turret.Overdrive = 11f;
+            Run(sim, 11f);
+            log.Append($"quiet {sim.Reactor:0.0} {sim.Mines.Count} {sim.Pickups.Sum(p => p.Value)} {sim.Enemies.Count}");
+            TearDown();
+            return log.ToString();
+        }
+
+        [Test]
+        public void EveryFrameAndCoreUpgradeChangesTheFight()
+        {
+            var dead = new System.Collections.Generic.List<string>();
+            foreach (var upgrade in Content.Upgrades.Take(Content.FirstStationUpgrade))
+            {
+                var frame = upgrade.Frame >= 0 ? (TurretKind)upgrade.Frame : TurretKind.Repeater;
+                var core = upgrade.Core >= 0 ? (Core)upgrade.Core : Core.Kinetic;
+                string before = Fight(frame, core, -1);
+                Assert.AreEqual(before, Fight(frame, core, -1), "the fight must be repeatable");
+                if (before == Fight(frame, core, upgrade.Id)) dead.Add(upgrade.Name);
+            }
+            Assert.IsEmpty(dead, "upgrades that did nothing: " + string.Join(", ", dead));
+        }
+
+        [Test]
+        public void AllHundredAndEightEnemiesTurnUpInWaves()
+        {
+            var seen = new System.Collections.Generic.HashSet<(EnemyKind, Trait)>();
+            for (int seed = 0; seed < 300; seed++)
+                for (int wave = 1; wave <= Balance.Waves; wave++)
+                    foreach (var s in Content.Wave(seed, wave)) seen.Add((s.Kind, s.Trait));
+            var missing = new System.Collections.Generic.List<string>();
+            foreach (EnemyKind body in System.Enum.GetValues(typeof(EnemyKind)))
+                foreach (Trait trait in System.Enum.GetValues(typeof(Trait)))
+                    if (!seen.Contains((body, trait))) missing.Add(Content.Name(body, trait));
+            Assert.IsEmpty(missing, "never spawned: " + string.Join(", ", missing));
         }
 
         [Test]

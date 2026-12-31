@@ -23,6 +23,7 @@ namespace CoreZero
         static readonly int TintId = Shader.PropertyToID("_Tint");
         MaterialPropertyBlock tint;
         readonly object[] droneKeys = new object[256];
+        readonly Core[] droneCores = new Core[256];
 
         static readonly Color Cyan = new Color(0.35f, 0.86f, 0.9f), Amber = new Color(1f, 0.55f, 0.05f),
             Crimson = new Color(1f, 0.1f, 0.2f), Gold = new Color(1f, 0.75f, 0.15f), Violet = new Color(0.55f, 0.4f, 1f),
@@ -472,8 +473,9 @@ namespace CoreZero
                 for (int i = 0; i < t.Drones.Count && drones < droneKeys.Length; i++, drones++)
                 {
                     var key = droneKeys[drones] ??= new object();
+                    bool fresh = !live.ContainsKey(key);
                     var go = Get(key, droneModel);
-                    Tint(go, Content.CoreColours[(int)t.Core]);
+                    if (fresh || droneCores[drones] != t.Core) Tint(go, Content.CoreColours[(int)(droneCores[drones] = t.Core)]);
                     go.transform.SetPositionAndRotation(t.Drones[i], Quaternion.Euler(0f, sim.Time * 90f + i * 90f, 0f));
                 }
             foreach (var p in sim.Pickups)
