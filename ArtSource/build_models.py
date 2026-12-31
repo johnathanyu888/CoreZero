@@ -291,8 +291,13 @@ def arena_shell(scene, mats):
                 n = -centre.normalized()
                 y = (up - n * up.dot(n)).normalized()
                 x = y.cross(n)
-                t = bmesh.new()
-                t.faces.new([t.verts.new(centre + (c - centre) * 0.97) for c in corners])
+                t = bmesh.new()  # a closed slab: a lone quad can end up facing away and be culled in Unity
+                front = [t.verts.new(centre + (c - centre) * 0.97) for c in corners]
+                rear = [t.verts.new(v.co - n * 0.15) for v in front]
+                t.faces.new(front)
+                t.faces.new(rear[::-1])
+                for k in range(4):
+                    t.faces.new((front[k], rear[k], rear[(k + 1) % 4], front[(k + 1) % 4]))
                 part._add(t, Matrix.Identity(4), "Plate2" if (i + j) % 2 else "Plate")
                 dx, dy = abs(i - CELLS // 2), abs(j - CELLS // 2)
                 module = LAYOUT[dy][dx]

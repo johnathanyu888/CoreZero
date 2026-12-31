@@ -107,7 +107,13 @@ Shader "CoreZero/Hull"
                 float shell = smoothstep(24.5, 26.5, dist);
                 if (shell > 0.0)
                 {
-                    float3 wall = diffuse * (zone * (0.5 + 1.5 * saturate(dot(n, l))) + 0.08 + _CoreColor.rgb * wrap * 0.35);
+                    // A soft pool of light round each of the six hatches, dark between them.
+                    float3 an0 = abs(i.world);
+                    float3 hatch = an0.x > an0.y && an0.x > an0.z ? float3(sign(i.world.x), 0, 0) : an0.y > an0.z ? float3(0, sign(i.world.y), 0) : float3(0, 0, sign(i.world.z));
+                    float3 toHatch = i.world - hatch * 28.0;
+                    float pool = exp(-dot(toHatch, toHatch) / 70.0);
+                    float facing = saturate(dot(n, l));
+                    float3 wall = diffuse * (zone * (0.15 + 0.85 * facing * facing) + 0.02 + _CoreColor.rgb * wrap * 0.2) * (0.5 + 1.6 * pool);
                     wall += lerp(f0, 1.0, fresnel) * zone * sharp * sharp * 0.25;
                     // Fine square grain like the panelling there; only near enough that it cannot shimmer.
                     float3 an = abs(n);
@@ -133,7 +139,7 @@ Shader "CoreZero/Hull"
                 colour += _CoreColor.rgb * 0.015 * (1.0 - shell) * saturate(1.0 - miss / 12.0);
                 // The reactor glows hardest at its waist, so the column keeps its colour instead of blowing out to white.
                 float core = 0.4 + 0.9 * saturate(1.0 - abs(i.world.y) / 2.6);
-                return half4(colour + lerp(i.emission.rgb, _CoreColor.rgb * core, i.emission.a), 1);
+                return half4(colour * (1.0 - i.emission.a) + lerp(i.emission.rgb, _CoreColor.rgb * core, i.emission.a), 1); // no teal base under an alarm colour
             }
             ENDHLSL
         }
