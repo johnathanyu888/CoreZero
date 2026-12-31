@@ -12,9 +12,9 @@ namespace CoreZero.Tests
         public void BalanceReport()
         {
             var plans = System.Enum.GetValues(typeof(TurretKind)).Cast<TurretKind>()
-                .Select(k => (name: k.ToString(), order: new[] { k }, upgrade: true)).ToList();
-            plans.Insert(0, ("mixed", Mixed, true));
-            plans.Add(("noupgrade", Mixed, false));
+                .Select(k => (name: k.ToString(), order: new[] { k }, fight: false)).ToList();
+            plans.Insert(0, ("mixed", Mixed, false));
+            plans.Add(("mixed+guns", Mixed, true));
             var report = new StringBuilder();
             foreach (var plan in plans)
             {
@@ -27,9 +27,12 @@ namespace CoreZero.Tests
                     int destroyed = 0;
                     for (int tick = 0; tick < 45 * 60 * 40 && sim.Phase != Phase.Won && sim.Phase != Phase.Lost; tick++)
                     {
-                        if (sim.Phase == Phase.Draft) sim.ChooseMod(0);
-                        if (tick % 90 == 0) Bot.Act(sim, plan.order, plan.upgrade);
-                        foreach (var ring in sim.Rings) ring.SetTime(sim.Time);
+                        if (tick % 45 == 0)
+                        {
+                            Bot.Act(sim, plan.order);
+                            foreach (var p in sim.Pickups.ToArray()) sim.CollectFlux(p);
+                            if (plan.fight && sim.Phase == Phase.Combat) Bot.Fight(sim);
+                        }
                         health = sim.Turrets.ToDictionary(t => t, t => t.Health);
                         bool combat = sim.Phase == Phase.Combat;
                         sim.Step(Dt, FarAway);

@@ -40,7 +40,9 @@ namespace CoreZero.EditorTools
             var maps = SurfaceMaps.Build();
             hull = Material("Hull", "CoreZero/Hull");
             var gloves = Material("Gloves", "CoreZero/Hull");
-            foreach (var material in new[] { hull, gloves })
+            var wall = Material("Wall", "CoreZero/Hull");
+            wall.SetFloat("_Wall", 1f);
+            foreach (var material in new[] { hull, gloves, wall })
             {
                 material.SetTexture("_Maps", maps);
                 material.SetTexture("_Env", null);
@@ -61,85 +63,72 @@ namespace CoreZero.EditorTools
             RenderSettings.ambientLight = new Color(0.4f, 0.45f, 0.55f);
 
             var shell = new GameObject("Shell").AddComponent<Surface>();
-            shell.shape = Surface.Shape.InsideSphere;
-            shell.radius = Balance.ShellRadius;
-            Model("ArenaShell", shell.transform);
+            shell.shape = Surface.Shape.InsideBox;
+            shell.transform.position = Layout.Center;
+            shell.half = Layout.Half;
+            foreach (var renderer in Model("ArenaBox", shell.transform).GetComponentsInChildren<MeshRenderer>()) renderer.sharedMaterial = wall;
 
             var core = new GameObject("Reactor Core").AddComponent<Surface>();
             core.shape = Surface.Shape.Sphere;
             core.radius = Balance.CoreRadius;
-            Model("Reactor", core.transform);
+            var reactor = Model("Reactor", core.transform);
+            reactor.transform.localScale = Vector3.one * (Balance.CoreRadius / 4f); // modelled at 4 m
 
-            var ringData = new[]
+            var surfaces = new List<Surface> { shell, core };
+            for (int i = 0; i < Layout.Obstacles.Length; i++)
             {
-                ("Inner Ring", "RingInner", 10f, 7f, new Vector3(0.25f, 1f, 0f)),
-                ("Mid Ring", "RingMid", 18f, 5f, new Vector3(0f, 1f, 0.3f)),
-                ("Outer Ring", "RingOuter", 22f, 3.5f, new Vector3(1f, 0.5f, 0.2f)),
-            };
-            var rings = new Surface[ringData.Length];
-            for (int i = 0; i < rings.Length; i++)
-            {
-                var (name, model, radius, speed, axis) = ringData[i];
-                var ring = new GameObject(name).AddComponent<Surface>();
-                ring.shape = Surface.Shape.Ring;
-                ring.radius = radius;
-                ring.tubeRadius = 0.4f;
-                ring.spinSpeed = speed;
-                ring.spinAxis = axis;
-                if (i == 2) ring.transform.rotation = Quaternion.Euler(0f, 0f, 55f);
-                Model(model, ring.transform);
-                rings[i] = ring;
+                var box = Layout.Obstacles[i];
+                var block = new GameObject("Obstacle " + i).AddComponent<Surface>();
+                block.shape = Surface.Shape.Box;
+                block.transform.position = box.Center;
+                block.half = box.Half;
+                Model("Block" + i / 2, block.transform);
+                surfaces.Add(block);
             }
 
-            // Sockets come from the simulation so art and logic cannot disagree.
-            var layout = new Sim(rings, 1);
-            for (int i = 0; i < layout.Sockets.Length; i++)
+            foreach (var (mouth, inward) in Layout.Openings)
             {
-                var socket = layout.Sockets[i];
-                var point = Model("Hardpoint", rings[socket.Ring].transform);
-                point.transform.localPosition = socket.Local - socket.LocalUp * 0.05f;
-                point.transform.localRotation = Quaternion.FromToRotation(Vector3.up, socket.LocalUp);
+                var frame = Model("Opening", null);
+                frame.transform.SetPositionAndRotation(mouth - inward * 0.6f, Quaternion.LookRotation(inward));
             }
 
-            for (int i = 0; i < rings.Length; i++) Merge(rings[i].transform, "Ring" + i);
+            // Grab rails on the walls, so there is always something to push off.
+            for (int k = 0; k < 7; k++)
+                foreach (var side in new[] { Vector3.left, Vector3.right, Vector3.down, Vector3.up })
+                {
+                    var rail = Model("Handrail", null);
+                    float reach = side.x != 0f ? Layout.Half.x : Layout.Half.y;
+                    rail.transform.position = Layout.Center + side * (reach - 0.5f) + Vector3.forward * (k * 8f - 24f);
+                    rail.transform.rotation = Quaternion.FromToRotation(Vector3.up, -side);
+                }
 
-            var levers = new Transform[rings.Length];
-            for (int i = 0; i < rings.Length; i++)
-            {
-                var lever = Model("Lever", rings[i].transform);
-                float a = -90f * Mathf.Deg2Rad + 0.12f;
-                lever.transform.localPosition = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * rings[i].radius + Vector3.up * 0.34f;
-                lever.transform.localRotation = Quaternion.Euler(0f, -a * Mathf.Rad2Deg, 0f);
-                levers[i] = lever.transform;
-            }
-
-            // Grab rails around the outer shell.
-            for (int i = 0; i < 24; i++)
-            {
-                var direction = Quaternion.Euler((i % 3 - 1) * 34f, i * 45f + (i % 3) * 15f, 0f) * Vector3.forward;
-                var rail = Model("Handrail", shell.transform);
-                rail.transform.position = direction * (Balance.ShellRadius - 0.5f);
-                rail.transform.rotation = Quaternion.FromToRotation(Vector3.up, -direction);
-            }
+            // The benches face the player, who starts between them looking down the arena.
+            var shop = Model("ShopBench", null).transform;
+            shop.SetPositionAndRotation(new Vector3(-1.45f, -0.45f, 4.6f), Quaternion.Euler(0f, 90f, 0f));
+            var inventory = Model("ShopBench", null).transform;
+            inventory.SetPositionAndRotation(new Vector3(1.45f, -0.45f, 4.6f), Quaternion.Euler(0f, -90f, 0f));
+            var start = Model("StartButton", null).transform;
+            start.position = new Vector3(0.3f, -0.4f, 5.25f);
+            var detonator = Model("Detonator", null).transform;
+            detonator.position = new Vector3(-0.3f, -0.4f, 5.25f);
 
             var cells = new EnergyCell[4];
             for (int i = 0; i < cells.Length; i++)
             {
                 var cell = new GameObject("Energy Cell " + i).AddComponent<EnergyCell>();
                 Model("EnergyCell", cell.transform);
-                cell.transform.position = Quaternion.Euler(0f, i * 90f + 180f, 0f) * new Vector3(0f, 0.3f, 1f).normalized * (Balance.CoreRadius + 0.6f);
+                cell.transform.position = Quaternion.Euler(0f, i * 90f, 0f) * new Vector3(0f, 0.3f, 1f).normalized * (Balance.CoreRadius + 0.6f);
                 cells[i] = cell;
             }
-            cells[0].transform.position = new Vector3(0.45f, -0.25f, -18.75f); // one within reach at the start
 
-            // Player, just outside the mid ring, looking at the core.
+            // Player, in front of the reactor, looking down the arena.
             var rig = new GameObject("Player").AddComponent<PlayerRig>();
-            rig.transform.position = new Vector3(0f, 0f, -18.75f - 0.7f);
+            rig.transform.position = new Vector3(0f, 0f, 4.6f);
             var camera = new GameObject("Head").AddComponent<Camera>();
             camera.tag = "MainCamera";
             camera.transform.SetParent(rig.transform, false);
             camera.nearClipPlane = 0.05f;
-            camera.farClipPlane = 100f;
+            camera.farClipPlane = 90f;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Color.black;
             camera.gameObject.AddComponent<AudioListener>();
@@ -164,7 +153,7 @@ namespace CoreZero.EditorTools
             hud.player = rig;
             hud.vignette = GymBuilder.BuildVignette(camera.transform);
             hud.readout = GymBuilder.BuildReadout(camera.transform);
-            hud.readout.transform.localPosition += Vector3.down * 0.22f; // clear of the build palette
+            hud.readout.transform.localPosition += Vector3.down * 0.22f;
 
             var templates = new GameObject("Templates").transform;
             GameObject Template(string name)
@@ -183,9 +172,16 @@ namespace CoreZero.EditorTools
             view.droneModel = Template("Drone");
             view.mineModel = Template("Mine");
             view.enemyModels = new[] { "Swarmer", "Leech", "Breacher", "Disruptor", "Hijacker", "Dart", "Splitter", "Carrier", "Mender", "Bomber", "Warden", "Phantom" }.Select(Template).ToArray();
+            view.partModels = new[] { "PartChamber", "PartBarrel", "PartFeed", "PartPlating", "PartModule", "PartCoreMod" }.Select(Template).ToArray();
             view.fluxModel = Template("Flux");
-            view.podModel = Template("SeedPod");
-            view.levers = levers;
+            view.shieldModel = Template("Shield");
+            view.chargeModel = Template("Charge");
+            view.plugModel = Template("Plug");
+            view.knobModel = Template("Knob");
+            view.sidearmModel = Template("Sidearm");
+            view.scattergunModel = Template("Scattergun");
+            view.saberModel = Template("Saber");
+            view.reactor = reactor;
             view.glow = glow;
             view.soft = soft;
             view.leftHand = rig.handVisuals[0];
@@ -194,15 +190,17 @@ namespace CoreZero.EditorTools
             defense.match = match;
             defense.player = rig;
             defense.view = view;
-            defense.rings = rings;
-            defense.levers = levers;
+            defense.shopBench = shop;
+            defense.inventoryBench = inventory;
+            defense.startButton = start;
+            defense.detonator = detonator;
             defense.cells = cells;
             match.player = rig;
             match.defense = defense;
-            match.surfaces = new[] { shell, core }.Concat(rings).ToArray();
+            match.surfaces = surfaces.ToArray();
             match.cells = cells;
 
-            BuildReflection(new[] { hull, gloves }, core.gameObject, templates.gameObject);
+            BuildReflection(new[] { hull, gloves, wall }, core.gameObject, templates.gameObject);
             BuildBloom();
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
@@ -220,6 +218,7 @@ namespace CoreZero.EditorTools
             var probe = new GameObject("Probe").AddComponent<ReflectionProbe>();
             probe.mode = ReflectionProbeMode.Custom;
             probe.resolution = 128;
+            probe.transform.position = Layout.Center;
             probe.size = Vector3.one * 100f;
             probe.hdr = true;
             probe.cullingMask = ~0;

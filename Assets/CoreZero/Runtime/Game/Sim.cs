@@ -9,64 +9,41 @@ namespace CoreZero
     /// </summary>
     public partial class Sim
     {
-        public readonly Surface[] Rings;
-        public readonly Socket[] Sockets;
         public readonly List<Turret> Turrets = new List<Turret>();
+        public readonly List<Shield> Shields = new List<Shield>();
         public readonly List<Enemy> Enemies = new List<Enemy>();
         public readonly List<Projectile> Projectiles = new List<Projectile>();
         public readonly List<Pickup> Pickups = new List<Pickup>();
         public readonly List<Pod> Pods = new List<Pod>();
+        public readonly List<Part> Inventory = new List<Part>();
         public readonly List<Fx> Events = new List<Fx>();
         public readonly List<Mine> Mines = new List<Mine>();
-        public readonly List<int> Mods = new List<int>(); // upgrade ids taken
-        public readonly int[] Offer = new int[3];
-        readonly int[] taken = new int[Content.Upgrades.Length];
-        public readonly List<Vector3> Breaches = new List<Vector3>();
+        readonly int[] taken = new int[Content.Upgrades.Length]; // station and blueprint upgrades
+        /// <summary>Openings in use for the coming or current round, and the route from each.</summary>
+        public readonly List<int> Breaches = new List<int>();
+        public readonly List<List<Vector3>> Paths = new List<List<Vector3>>();
+        public readonly FlowField Flow = new FlowField();
 
-        public Phase Phase { get; private set; } = Phase.Briefing;
+        public Phase Phase { get; private set; } = Phase.Build;
         public int Wave { get; private set; } = 1;
-        public float PhaseTime { get; private set; } = 12f;
         public float Reactor { get; private set; } = Balance.ReactorHealth;
         public float ReactorMax { get; private set; } = Balance.ReactorHealth;
         public int Flux { get; private set; } = Balance.StartingFlux;
-        public float ShiftWarning { get; private set; } // seconds until the rings move
         public float Time { get; private set; }
+        public int PathVersion { get; private set; } // bumps whenever the drawn paths change
+        public int Purchases { get; private set; } // station upgrades bought, so the shop knows to reprint
 
         readonly System.Random random;
         readonly int seed;
         readonly Queue<Spawnling> spawnQueue = new Queue<Spawnling>();
-        readonly float[] ringSpeed;
-        readonly Vector3[] ringAxis;
-        readonly float[] ringBrake, leverCooldown;
-        readonly Vector3[] shiftAxis;
-        float spawnTimer, shiftTimer, shiftRemaining;
+        float spawnTimer;
         int nextId = 1;
 
-        public Sim(Surface[] rings, int seed, int socketsPerRing = 6)
+        public Sim(int seed)
         {
-            Rings = rings;
             random = new System.Random(seed);
             this.seed = seed;
-            ringSpeed = new float[rings.Length];
-            ringAxis = new Vector3[rings.Length];
-            ringBrake = new float[rings.Length];
-            leverCooldown = new float[rings.Length];
-            shiftAxis = new Vector3[rings.Length];
-            Sockets = new Socket[rings.Length * socketsPerRing];
-            for (int r = 0; r < rings.Length; r++)
-            {
-                ringSpeed[r] = rings[r].spinSpeed;
-                ringAxis[r] = rings[r].spinAxis;
-                for (int i = 0; i < socketsPerRing; i++)
-                {
-                    float a = (i + r * 0.33f) * Mathf.PI * 2f / socketsPerRing;
-                    var outward = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
-                    // Alternate above and below the band so both hemispheres get firing arcs.
-                    var up = i % 2 == 0 ? Vector3.up : Vector3.down;
-                    Sockets[r * socketsPerRing + i] = new Socket
-                    { Ring = r, LocalUp = up, Local = outward * rings[r].radius + up * rings[r].tubeRadius };
-                }
-            }
+            Rebuild();
             PlanBreaches();
         }
 
@@ -74,127 +51,300 @@ namespace CoreZero
         public int Count(Boost boost) => taken[Content.Id(boost)];
         public bool Has(Boost boost) => Count(boost) > 0;
         public int Count(Boost boost, TurretKind frame) => taken[Content.Id(boost, frame)];
-        public int Count(Boost boost, Core core) => taken[Content.Id(boost, core)];
+        /// <summary>The tier of the wired part giving this boost on this weapon.</summary>
+        public int Count(Boost boost, Turret t)
+        {
+            var part = t.Parts[(int)SlotOf(boost)];
+            if (part == null || !part.Wired) return 0;
+            var def = Content.Upgrades[part.Upgrade];
+            return def.Boost == boost && (def.Core < 0 || def.Core == (int)t.Core) ? part.Tier : 0;
+        }
         public float Range(float a, float b) => a + (float)random.NextDouble() * (b - a);
-        public Vector3 SocketPosition(int i) => Rings[Sockets[i].Ring].transform.TransformPoint(Sockets[i].Local);
-        public Vector3 SocketUp(int i) => Rings[Sockets[i].Ring].transform.TransformDirection(Sockets[i].LocalUp);
-        public Vector3 Position(Turret t) => SocketPosition(t.Socket) + SocketUp(t.Socket) * 0.8f;
-        public float RingBrakeLeft(int ring) => ringBrake[ring];
-        public float LeverReadyIn(int ring) => leverCooldown[ring];
+        public Vector3 Position(Turret t) => t.Position;
+        public List<Spawnling> Composition(int wave) => Content.Wave(seed, wave);
+
         public int Cost(TurretKind kind, Core core = Core.Kinetic) => Mathf.RoundToInt(
             (Balance.Turrets[(int)kind].Cost + Content.CoreCost[(int)core]) *
             Mathf.Pow(0.85f, Count(Boost.Salvage) + Count(Boost.Economy, kind)));
-        public float MaxHealth(TurretKind kind, int level) =>
-            Balance.Turrets[(int)kind].Health * (1f + 0.35f * (level - 1)) * (1f + 0.3f * Count(Boost.Armour, kind));
-        public float MaxHealth(Turret t) => MaxHealth(t.Kind, t.Level);
-        public float Reach(Turret t) => Balance.Turrets[(int)t.Kind].Range *
-            (1f + (t.Kind == TurretKind.Aegis || t.Kind == TurretKind.Siphon ? 0.3f : 0.08f) * (t.Level - 1)) *
-            (1f + 0.15f * Count(Boost.Range, t.Kind));
-        /// <summary>Multiplier on the frame's base damage from level, core and upgrades.</summary>
-        public float Power(Turret t) => Balance.Damage(t.Level) *
-            (1f + 0.12f * Count(Boost.Calibration)) * (1f + 0.2f * Count(Boost.Damage, t.Kind)) *
-            (1f + 0.15f * Count(Boost.CoreDamage, t.Core)) *
-            (t.Core == Core.Kinetic ? 1.25f + 0.125f * Count(Boost.Potency, t.Core) : 1f);
-        public List<Spawnling> Composition(int wave) => Content.Wave(seed, wave);
+        public float MaxHealth(Turret t) => Balance.Turrets[(int)t.Kind].Health * (1f + 0.3f * Count(Boost.Armour, t));
+        public float Reach(Turret t) => Balance.Turrets[(int)t.Kind].Range * (1f + 0.15f * Count(Boost.Range, t));
+        /// <summary>Multiplier on the frame's base damage from its core and fitted parts.</summary>
+        public float Power(Turret t) =>
+            (1f + 0.12f * Count(Boost.Calibration)) * (1f + 0.35f * Count(Boost.Damage, t)) *
+            (1f + 0.25f * Count(Boost.CoreDamage, t)) *
+            (t.Core == Core.Kinetic ? 1.25f + 0.125f * Count(Boost.Potency, t) : 1f);
 
-        /// <summary>Where a ring will face once the telegraphed shift finishes, for the ghost preview.</summary>
-        public Quaternion ShiftPreview(int ring) =>
-            Quaternion.AngleAxis(45f, shiftAxis[ring]) *
-            Quaternion.AngleAxis(ringSpeed[ring] * Mathf.Max(0f, ShiftWarning), ringAxis[ring].normalized) *
-            Rings[ring].transform.rotation;
+        // ---------------------------------------------------------------- building
 
-        // ---------------------------------------------------------------- commands
-
-        public Turret PlaceTurret(TurretKind kind, int socket, int paid = -1, Core core = Core.Kinetic)
+        /// <summary>A weapon sits on an obstacle face, clear of other weapons.</summary>
+        public bool CanPlace(Vector3 at, Vector3 up)
         {
-            if (socket < 0 || socket >= Sockets.Length || Sockets[socket].Turret != null) return null;
-            int cost = paid < 0 ? Cost(kind, core) : 0;
-            if (cost > Flux) return null;
-            Flux -= cost;
-            var turret = new Turret
-            {
-                Kind = kind, Core = core, Socket = socket, Ring = Sockets[socket].Ring, Id = nextId++,
-                Health = MaxHealth(kind, 1), Invested = paid < 0 ? cost : paid
-            };
-            Sockets[socket].Turret = turret;
-            Turrets.Add(turret);
-            Events.Add(new Fx(FxKind.Deploy, SocketPosition(socket)));
-            return turret;
-        }
-
-        /// <summary>Pay for a seed pod that now exists in the world.</summary>
-        public Pod TakePod(TurretKind kind, Vector3 position, Core core = Core.Kinetic)
-        {
-            int cost = Cost(kind, core);
-            if (cost > Flux) return null;
-            Flux -= cost;
-            var pod = new Pod { Kind = kind, Core = core, Position = position, Paid = cost, Invested = cost, Life = -1f };
-            Pods.Add(pod);
-            return pod;
-        }
-
-        public void ThrowPod(Pod pod, Vector3 velocity) { pod.Velocity = velocity; pod.Life = 6f; }
-
-        public bool CanUpgrade(TurretKind kind, Core core, Turret turret) =>
-            turret != null && turret.Kind == kind && turret.Core == core && turret.Level < Balance.MaxLevel;
-
-        public bool Upgrade(Turret turret)
-        {
-            int cost = Cost(turret.Kind, turret.Core);
-            if (turret.Level >= Balance.MaxLevel || cost > Flux) return false;
-            Flux -= cost;
-            Raise(turret, cost);
+            bool onObstacle = false;
+            foreach (var box in Layout.Obstacles) onObstacle |= Mathf.Abs(box.Distance(at, out var normal)) < 0.02f && Vector3.Dot(normal, up) > 0.9f;
+            if (!onObstacle) return false;
+            Vector3 body = at + up * 0.8f;
+            if (!Layout.Inside(body, 0.3f)) return false;
+            foreach (var t in Turrets) if (Vector3.Distance(t.Position, body) < 1.4f) return false;
             return true;
         }
 
-        void Raise(Turret turret, int invested)
+        public Turret PlaceTurret(TurretKind kind, Vector3 at, Vector3 up, Core core = Core.Kinetic, int paid = -1)
         {
-            turret.Level++;
-            turret.Invested += invested;
+            if (!CanPlace(at, up)) return null;
+            int cost = paid < 0 ? Cost(kind, core) : 0;
+            if (cost > Flux) return null;
+            Flux -= cost;
+            var turret = new Turret { Kind = kind, Core = core, At = at, Up = up, Id = nextId++, Aim = Vector3.ProjectOnPlane(Vector3.forward, up).normalized };
+            if (turret.Aim == Vector3.zero) turret.Aim = up;
             turret.Health = MaxHealth(turret);
-            Events.Add(new Fx(FxKind.Deploy, Position(turret)));
+            Turrets.Add(turret);
+            Events.Add(new Fx(FxKind.Deploy, at));
+            return turret;
         }
 
-        /// <summary>Between waves a turret can be pulled off its socket, to move or (at 70%) to sell.</summary>
-        public Pod Recall(Turret turret, Vector3 position)
+        /// <summary>Pay for something that now exists in the player's hand.</summary>
+        public Pod Buy(PodKind kind, Vector3 position, TurretKind frame = TurretKind.Repeater, Core core = Core.Kinetic)
         {
-            if (Phase != Phase.Briefing && Phase != Phase.Intermission) return null;
-            var pod = new Pod
-            {
-                Kind = turret.Kind, Core = turret.Core, Position = position, Life = -1f, Level = turret.Level, Invested = turret.Invested,
-                Paid = Mathf.RoundToInt(turret.Invested * (Has(Boost.Resale) ? 0.9f : 0.7f)), Condition = turret.Health / MaxHealth(turret)
-            };
-            Sockets[turret.Socket].Turret = null;
-            Turrets.Remove(turret);
+            int cost = kind == PodKind.Weapon ? Cost(frame, core) : kind == PodKind.Shield ? Balance.ShieldCost : ChargeCost;
+            if (cost > Flux) return null;
+            Flux -= cost;
+            var pod = new Pod { Kind = kind, Frame = frame, Core = core, Position = position, Paid = cost };
             Pods.Add(pod);
             return pod;
+        }
+
+        public int ChargeCost => Has(Boost.Resale) ? Balance.ChargeCost / 2 : Balance.ChargeCost;
+
+        /// <summary>
+        /// Let go of a pod. A shield locks where it is, turned to face along the hand; weapons and charges
+        /// fly until they touch their place.
+        /// </summary>
+        public void Release(Pod pod, Vector3 velocity, Vector3 facing)
+        {
+            if (pod.Kind == PodKind.Shield)
+            {
+                if (PlaceShield(pod.Position, facing, paid: pod.Paid) == null) Refund(pod);
+                Pods.Remove(pod);
+                return;
+            }
+            pod.Velocity = velocity;
+            pod.Life = 4f;
         }
 
         public void Scrap(Pod pod)
         {
             if (!Pods.Remove(pod)) return;
+            Refund(pod);
+        }
+
+        void Refund(Pod pod)
+        {
             Flux += pod.Paid;
             Events.Add(new Fx(FxKind.Pickup, pod.Position));
         }
+
+        /// <summary>A shield's shape when facing this way: thin along the nearest axis.</summary>
+        public static Box ShieldBox(Vector3 at, Vector3 facing)
+        {
+            Vector3 h = Balance.ShieldHalf, f = new Vector3(Mathf.Abs(facing.x), Mathf.Abs(facing.y), Mathf.Abs(facing.z));
+            if (f.x > f.y && f.x > f.z) return new Box(at, new Vector3(h.z, h.y, h.x));
+            if (f.y > f.z) return new Box(at, new Vector3(h.x, h.z, h.y));
+            return new Box(at, h);
+        }
+
+        /// <summary>Refused if it would touch something, or cut any opening or enemy off from the reactor.</summary>
+        public Shield PlaceShield(Vector3 at, Vector3 facing, int paid = -1)
+        {
+            int cost = paid < 0 ? Balance.ShieldCost : 0;
+            var box = ShieldBox(at, facing);
+            if (cost > Flux || !Layout.Inside(at, 0.3f) || box.Distance(Vector3.zero, out _) < Balance.CoreRadius + 1.5f) return null;
+            foreach (var other in Layout.Obstacles) if (box.Overlaps(other)) return null;
+            foreach (var other in Shields) if (box.Overlaps(other.Box)) return null;
+            foreach (var t in Turrets) if (box.Contains(t.Position, 0.5f)) return null;
+            foreach (var e in Enemies) if (box.Contains(e.Position, 1f)) return null;
+            foreach (var (mouth, _) in Layout.Openings) if (box.Contains(mouth, 2f)) return null;
+
+            var shield = new Shield { Id = nextId++, Box = box, Health = Balance.ShieldHealth };
+            Shields.Add(shield);
+            Rebuild();
+            bool sealedOff = false;
+            foreach (var (mouth, _) in Layout.Openings) sealedOff |= !Flow.Reaches(mouth);
+            foreach (var e in Enemies) sealedOff |= !Flow.Reaches(e.Position);
+            if (sealedOff)
+            {
+                Shields.Remove(shield);
+                Rebuild();
+                return null;
+            }
+            Flux -= cost;
+            Events.Add(new Fx(FxKind.Deploy, at));
+            return shield;
+        }
+
+        public void DamageShield(Shield shield, float amount)
+        {
+            shield.Health -= amount;
+            if (shield.Health > 0f || !Shields.Remove(shield)) return;
+            Events.Add(new Fx(FxKind.Burst, shield.Box.Center));
+            Rebuild();
+        }
+
+        void Rebuild()
+        {
+            var blocks = new List<Box>(Layout.Obstacles);
+            foreach (var shield in Shields) blocks.Add(shield.Box);
+            Flow.Build(blocks);
+            DrawPaths();
+        }
+
+        void DrawPaths()
+        {
+            Paths.Clear();
+            foreach (int opening in Breaches)
+            {
+                var path = new List<Vector3>();
+                Flow.Trace(Layout.Openings[opening].at, path);
+                Paths.Add(path);
+            }
+            PathVersion++;
+        }
+
+        // ---------------------------------------------------------------- demolition and parts
+
+        /// <summary>Stick a bought charge on a weapon. It goes off only when triggered.</summary>
+        public bool Attach(Pod pod, Turret turret)
+        {
+            if (pod.Kind != PodKind.Charge || turret.Charged || !Pods.Remove(pod)) return false;
+            turret.Charged = true;
+            return true;
+        }
+
+        public bool Detonate(Turret turret)
+        {
+            if (!turret.Charged || !Turrets.Contains(turret)) return false;
+            Remove(turret);
+            return true;
+        }
+
+        /// <summary>The detonator fires every charge at once, on weapons and nanoshields alike.</summary>
+        public void DetonateAll()
+        {
+            for (int i = Turrets.Count - 1; i >= 0; i--) Detonate(Turrets[i]);
+            for (int i = Shields.Count - 1; i >= 0; i--)
+                if (Shields[i].Charged) DamageShield(Shields[i], float.MaxValue);
+        }
+
+        public static Slot SlotOf(Boost boost) =>
+            boost == Boost.Damage ? Slot.Chamber : boost == Boost.Range ? Slot.Barrel : boost == Boost.Rate ? Slot.Feed :
+            boost == Boost.Armour ? Slot.Plating : boost == Boost.Signature ? Slot.Module : Slot.CoreMod;
+        public static bool IsWired(Slot slot) => slot != Slot.Barrel && slot != Slot.Plating;
+        /// <summary>Weapon parts are physical; cheaper blueprints and station upgrades are bought outright.</summary>
+        public static bool IsPart(int upgrade)
+        {
+            var def = Content.Upgrades[upgrade];
+            return (def.Frame >= 0 && def.Boost != Boost.Economy) || def.Core >= 0;
+        }
+
+        /// <summary>Better tiers reach the shop as the rounds go by.</summary>
+        public int TierOnSale => Wave >= 10 ? 3 : Wave >= 5 ? 2 : 1;
+
+        public int Price(int upgrade, int tier = 1)
+        {
+            if (IsPart(upgrade)) return 35 * tier * tier;
+            return 90 + 60 * taken[upgrade];
+        }
+
+        public Part BuyPart(int upgrade, int tier)
+        {
+            if (Phase != Phase.Build || !IsPart(upgrade) || tier < 1 || tier > TierOnSale || Price(upgrade, tier) > Flux) return null;
+            Flux -= Price(upgrade, tier);
+            var part = new Part { Upgrade = upgrade, Tier = tier };
+            Inventory.Add(part);
+            return part;
+        }
+
+        public bool BuyUpgrade(int upgrade)
+        {
+            var def = Content.Upgrades[upgrade];
+            if (Phase != Phase.Build || IsPart(upgrade) || taken[upgrade] >= def.Cap || Price(upgrade) > Flux) return false;
+            Flux -= Price(upgrade);
+            Take(upgrade);
+            return true;
+        }
+
+        /// <summary>Apply a station or blueprint upgrade.</summary>
+        public void Take(int upgrade)
+        {
+            taken[upgrade]++;
+            Purchases++;
+            if (Content.Upgrades[upgrade].Boost == Boost.CoreArmour) { ReactorMax += 150f; RestoreReactor(250f); }
+        }
+
+        /// <summary>Would this part go into this weapon?</summary>
+        public static bool Fits(Turret t, Part part)
+        {
+            var def = Content.Upgrades[part.Upgrade];
+            return def.Core >= 0 ? def.Core == (int)t.Core : def.Frame == (int)t.Kind;
+        }
+
+        /// <summary>Seat a part from the inventory in its empty slot. Wired parts do nothing until plugged in.</summary>
+        public bool Fit(Turret t, Part part)
+        {
+            var slot = SlotOf(Content.Upgrades[part.Upgrade].Boost);
+            if (Phase != Phase.Build || !Fits(t, part) || t.Parts[(int)slot] != null || !Inventory.Remove(part)) return false;
+            Change(t, () => { t.Parts[(int)slot] = part; part.Wired = !IsWired(slot); });
+            return true;
+        }
+
+        public bool Plug(Turret t, Slot slot) => SetWire(t, slot, true);
+        public bool Unplug(Turret t, Slot slot) => SetWire(t, slot, false);
+
+        bool SetWire(Turret t, Slot slot, bool wired)
+        {
+            var part = t.Parts[(int)slot];
+            if (Phase != Phase.Build || part == null || !IsWired(slot) || part.Wired == wired) return false;
+            Change(t, () => part.Wired = wired);
+            return true;
+        }
+
+        /// <summary>Take a part out into the inventory. Its wires must be off first.</summary>
+        public Part Pull(Turret t, Slot slot)
+        {
+            var part = t.Parts[(int)slot];
+            if (Phase != Phase.Build || part == null || (IsWired(slot) && part.Wired)) return null;
+            Change(t, () => { t.Parts[(int)slot] = null; part.Wired = false; });
+            Inventory.Add(part);
+            return part;
+        }
+
+        /// <summary>Changing parts keeps a weapon's share of damage as its maximum health moves.</summary>
+        void Change(Turret t, System.Action change)
+        {
+            float share = t.Health / MaxHealth(t);
+            change();
+            t.Health = share * MaxHealth(t);
+        }
+
+        // ---------------------------------------------------------------- reactor and weapons
 
         public void OverchargeTurret(Turret turret)
         {
             float seconds = Balance.OverdriveSeconds + 10f * Count(Boost.LongOverdrive);
             turret.Overdrive = seconds;
             turret.Silenced = 0f;
-            Events.Add(new Fx(FxKind.Deploy, Position(turret)));
+            Events.Add(new Fx(FxKind.Deploy, turret.Position));
             if (!Has(Boost.ChainCell)) return;
             Turret second = null;
             float best = float.MaxValue;
             foreach (var t in Turrets)
             {
                 if (t == turret || t.Overdrive > 0f) continue;
-                float d = (Position(t) - Position(turret)).sqrMagnitude;
+                float d = (t.Position - turret.Position).sqrMagnitude;
                 if (d < best) { best = d; second = t; }
             }
             if (second == null) return;
             second.Overdrive = seconds;
-            Events.Add(new Fx(FxKind.Arc, Position(turret), Position(second)));
+            Events.Add(new Fx(FxKind.Arc, turret.Position, second.Position));
         }
 
         public void RepairTurret(Turret turret, float amount) =>
@@ -210,60 +360,34 @@ namespace CoreZero
             if (Reactor <= 0f) Phase = Phase.Lost;
         }
 
-        /// <summary>Override lever: brake a ring for 8 seconds.</summary>
-        public bool PullLever(int ring)
+        /// <summary>Nothing comes until this is pressed.</summary>
+        public void StartRound()
         {
-            if (leverCooldown[ring] > 0f) return false;
-            leverCooldown[ring] = 30f;
-            ringBrake[ring] = 8f;
-            Events.Add(new Fx(FxKind.Shift, Rings[ring].transform.position));
-            return true;
+            if (Phase != Phase.Build) return;
+            Phase = Phase.Combat;
+            spawnTimer = 0f;
+            spawnQueue.Clear();
+            foreach (var next in Composition(Wave)) spawnQueue.Enqueue(next);
+            foreach (int opening in Breaches) Events.Add(new Fx(FxKind.Breach, Layout.Openings[opening].at));
         }
 
-        public void ReadyUp() { if (Phase == Phase.Intermission || Phase == Phase.Briefing) PhaseTime = 0f; }
-
-        public void ChooseMod(int index)
-        {
-            if (Phase != Phase.Draft) return;
-            Take(Offer[Mathf.Clamp(index, 0, 2)]);
-            Phase = Phase.Briefing;
-            PhaseTime = 12f;
-            PlanBreaches();
-        }
-
-        /// <summary>Apply a drafted upgrade.</summary>
-        public void Take(int upgrade)
-        {
-            float[] health = null;
-            var def = Content.Upgrades[upgrade];
-            if (def.Boost == Boost.Armour) // keep each turret's damage share as its maximum grows
-            {
-                health = new float[Turrets.Count];
-                for (int i = 0; i < health.Length; i++) health[i] = Turrets[i].Health / MaxHealth(Turrets[i]);
-            }
-            Mods.Add(upgrade);
-            taken[upgrade]++;
-            if (health != null) for (int i = 0; i < health.Length; i++) Turrets[i].Health = health[i] * MaxHealth(Turrets[i]);
-            if (def.Boost == Boost.CoreArmour) { ReactorMax += 150f; RestoreReactor(250f); }
-        }
+        // ---------------------------------------------------------------- enemies
 
         /// <summary>
         /// Damage from a direction. A breacher's plate stops the front unless the shot pierces; armour,
-        /// wardens and shields soak it, acid gets through both.
+        /// wardens and shields soak it, acid gets through both. The weapon, if any, carries its parts.
         /// </summary>
-        public void DamageEnemy(Enemy enemy, float amount, Vector3 from, bool piercing = false, Core? core = null)
+        public void DamageEnemy(Enemy enemy, float amount, Vector3 from, bool piercing = false, Core? core = null, Turret tower = null)
         {
             if (enemy.Dead) return;
-            if (enemy.Shield && !piercing && core != Core.Photon)
-            {
-                Vector3 facing = -enemy.Position.normalized; // breachers face the reactor
-                if (Vector3.Dot((from - enemy.Position).normalized, facing) > 0.35f) amount *= Balance.PlateLeak;
-            }
+            if (enemy.Shield && !piercing && core != Core.Photon && Vector3.Dot((from - enemy.Position).normalized, enemy.Facing) > 0.35f)
+                amount *= Balance.PlateLeak;
             bool acid = core == Core.Corrosive;
+            int potency = tower != null ? Count(Boost.Potency, tower) : 0;
             if (enemy.Trait == Trait.Armoured && !acid) amount *= 0.6f;
             if (enemy.Guarded) amount *= 0.5f;
-            if (enemy.Exposed > 0f) amount *= 1.15f + 0.1f * Count(Boost.Potency, Core.Corrosive);
-            if (core == Core.Photon && (enemy.Shield || enemy.Barrier > 0f)) amount *= 1.2f + 0.2f * Count(Boost.Potency, Core.Photon);
+            if (enemy.Exposed > 0f) amount *= 1.15f + (acid ? 0.1f * potency : 0f);
+            if (core == Core.Photon && (enemy.Shield || enemy.Barrier > 0f)) amount *= 1.2f + 0.2f * potency;
             if (enemy.Barrier > 0f && !acid)
             {
                 float soaked = Mathf.Min(enemy.Barrier, amount);
@@ -272,8 +396,7 @@ namespace CoreZero
                 amount -= soaked;
             }
             enemy.Health -= amount;
-            if (enemy.Health > 0f) return;
-            Kill(enemy, true);
+            if (enemy.Health <= 0f) Kill(enemy, true);
         }
 
         void Kill(Enemy enemy, bool reward)
@@ -281,12 +404,10 @@ namespace CoreZero
             if (enemy.Dead) return;
             enemy.Dead = true;
             Unclamp(enemy);
-            if (enemy.Ring >= 0) Rings[enemy.Ring].SetSpin(ringSpeed[enemy.Ring], ringAxis[enemy.Ring]);
-            enemy.Ring = -1;
             Events.Add(new Fx(FxKind.Burst, enemy.Position));
             if (enemy.Trait == Trait.Volatile)
                 for (int i = Turrets.Count - 1; i >= 0; i--)
-                    if (Vector3.Distance(Position(Turrets[i]), enemy.Position) < 5f) DamageTurret(Turrets[i], 30f);
+                    if (Vector3.Distance(Turrets[i].Position, enemy.Position) < 5f) DamageTurret(Turrets[i], 30f);
             if (!reward) return;
             if (enemy.Kind == EnemyKind.Splitter)
                 for (int i = 0; i < 3; i++)
@@ -295,7 +416,7 @@ namespace CoreZero
             if (enemy.SalvageBonus > 0f)
             {
                 flux *= 1f + enemy.SalvageBonus;
-                RestoreReactor(2f * Count(Boost.Duration, Core.Salvage));
+                RestoreReactor(enemy.Mend);
             }
             Pickups.Add(new Pickup { Position = enemy.Position, Value = Mathf.RoundToInt(flux) });
         }
@@ -307,7 +428,7 @@ namespace CoreZero
             enemy.Clamped = null;
         }
 
-        /// <summary>Hand grabbed a leech: it comes off the turret and is dead once thrown.</summary>
+        /// <summary>Hand grabbed a leech: it comes off the weapon and is dead once thrown.</summary>
         public void RipLeech(Enemy enemy)
         {
             Unclamp(enemy);
@@ -322,7 +443,7 @@ namespace CoreZero
             {
                 Kind = kind, Trait = trait, Id = nextId++, Position = position, Health = health, MaxHealth = health,
                 Barrier = trait == Trait.Shielded ? health * 0.6f : 0f,
-                Shield = kind == EnemyKind.Breacher, Timer = 2f
+                Shield = kind == EnemyKind.Breacher, Timer = 1f, Remaining = Flow.Distance(position)
             };
             Enemies.Add(enemy);
             return enemy;
@@ -341,7 +462,6 @@ namespace CoreZero
         {
             Time += dt;
             if (Phase == Phase.Won || Phase == Phase.Lost) return;
-            StepRings(dt);
             StepPhase(dt);
             StepPods(dt);
             StepEnemies(dt);
@@ -349,131 +469,37 @@ namespace CoreZero
             StepProjectiles(dt);
             StepMines(dt);
             StepPickups(dt, player);
+            StepSaber(dt);
             Enemies.RemoveAll(e => e.Dead);
         }
 
         void StepPhase(float dt)
         {
-            if (Phase == Phase.Draft) return;
-            PhaseTime -= dt;
-            switch (Phase)
+            if (Phase != Phase.Combat) return;
+            spawnTimer -= dt;
+            if (spawnQueue.Count > 0 && spawnTimer <= 0f)
             {
-                case Phase.Briefing:
-                    if (PhaseTime <= 0f) StartWave();
-                    break;
-                case Phase.Intermission:
-                    if (PhaseTime <= 0f) OpenDraft();
-                    break;
-                case Phase.Combat:
-                    spawnTimer -= dt;
-                    if (spawnQueue.Count > 0 && spawnTimer <= 0f)
-                    {
-                        var next = spawnQueue.Dequeue();
-                        Vector3 port = Breaches[random.Next(Breaches.Count)];
-                        Spawn(next.Kind, port * (Balance.ShellRadius - 1.5f) +
-                                         new Vector3(Range(-1f, 1f), Range(-1f, 1f), Range(-1f, 1f)), next.Trait);
-                        spawnTimer = next.Kind == EnemyKind.Swarmer || next.Kind == EnemyKind.Dart ? Balance.SwarmGap : Balance.HeavyGap;
-                    }
-                    if (spawnQueue.Count == 0 && Enemies.Count == 0)
-                    {
-                        if (Wave >= Balance.Waves) Phase = Phase.Won;
-                        else { Phase = Phase.Intermission; PhaseTime = 20f; Projectiles.Clear(); }
-                    }
-                    break;
+                var next = spawnQueue.Dequeue();
+                var (mouth, inward) = Layout.Openings[Breaches[random.Next(Breaches.Count)]];
+                Vector3 across = Vector3.Cross(inward, Vector3.up).normalized;
+                Spawn(next.Kind, mouth + across * Range(-1f, 1f) + Vector3.up * Range(-1f, 1f), next.Trait);
+                spawnTimer = next.Kind == EnemyKind.Swarmer || next.Kind == EnemyKind.Dart ? Balance.SwarmGap : Balance.HeavyGap;
             }
+            if (spawnQueue.Count > 0 || Enemies.Count > 0) return;
+            if (Wave >= Balance.Waves) { Phase = Phase.Won; return; }
+            Phase = Phase.Build;
+            Wave++;
+            Projectiles.Clear();
+            PlanBreaches();
         }
 
+        /// <summary>Two openings at first, one more every fifth round.</summary>
         void PlanBreaches()
         {
             Breaches.Clear();
-            int ports = Mathf.Min(2 + Wave / 3, 5);
-            for (int i = 0; i < ports; i++)
-            {
-                var d = new Vector3(Range(-1f, 1f), Range(-0.8f, 0.8f), Range(-1f, 1f));
-                Breaches.Add(d.sqrMagnitude < 0.01f ? Vector3.forward : d.normalized);
-            }
-        }
-
-        void StartWave()
-        {
-            Phase = Phase.Combat;
-            spawnTimer = 0f;
-            shiftTimer = Wave >= 2 ? 18f : float.MaxValue;
-            spawnQueue.Clear();
-            foreach (var next in Composition(Wave)) spawnQueue.Enqueue(next);
-            foreach (var breach in Breaches) Events.Add(new Fx(FxKind.Breach, breach * Balance.ShellRadius, Vector3.zero));
-        }
-
-        void OpenDraft()
-        {
-            Wave++;
-            // Only upgrades that do something: station ones, plus those for frames and cores you own.
-            var pool = new List<int>();
-            foreach (var upgrade in Content.Upgrades)
-            {
-                if (taken[upgrade.Id] >= upgrade.Cap) continue;
-                bool useful = upgrade.Frame < 0 && upgrade.Core < 0;
-                foreach (var t in Turrets)
-                    useful |= (int)t.Kind == upgrade.Frame || (int)t.Core == upgrade.Core;
-                if (useful) pool.Add(upgrade.Id);
-            }
-            for (int i = 0; i < 3; i++)
-            {
-                int pick = random.Next(pool.Count);
-                Offer[i] = pool[pick];
-                pool.RemoveAt(pick);
-            }
-            Phase = Phase.Draft;
-        }
-
-        void StepRings(float dt)
-        {
-            // Telegraphed shift: warn for 8 s, then every ring rolls to a new plane over 3 s.
-            if (Phase == Phase.Combat)
-            {
-                shiftTimer -= dt;
-                if (shiftTimer <= 0f && ShiftWarning <= 0f && shiftRemaining <= 0f)
-                {
-                    ShiftWarning = 8f;
-                    for (int i = 0; i < Rings.Length; i++)
-                        shiftAxis[i] = new Vector3(Range(-1f, 1f), Range(-0.3f, 0.3f), Range(-1f, 1f)).normalized;
-                    Events.Add(new Fx(FxKind.Alarm, Vector3.zero));
-                }
-            }
-            if (ShiftWarning > 0f)
-            {
-                ShiftWarning -= dt;
-                if (ShiftWarning <= 0f)
-                {
-                    shiftRemaining = 3f;
-                    Events.Add(new Fx(FxKind.Shift, Vector3.zero));
-                }
-            }
-            else if (shiftRemaining > 0f)
-            {
-                shiftRemaining -= dt;
-                if (shiftRemaining <= 0f) shiftTimer = 30f;
-            }
-
-            for (int i = 0; i < Rings.Length; i++)
-            {
-                ringBrake[i] = Mathf.Max(0f, ringBrake[i] - dt);
-                leverCooldown[i] = Mathf.Max(0f, leverCooldown[i] - dt);
-                float speed = ringSpeed[i];
-                Vector3 axis = ringAxis[i];
-                if (shiftRemaining > 0f) { speed = 15f; axis = shiftAxis[i]; }
-                Enemy rider = null;
-                foreach (var e in Enemies) if (!e.Dead && e.Ring == i) rider = e;
-                if (rider != null)
-                {
-                    // A hijacked ring lurches and reverses.
-                    speed = Mathf.Sin(Time * 1.7f) > 0f ? 22f : -22f;
-                    axis = ringAxis[i];
-                }
-                if (ringBrake[i] > 0f) speed = 0f;
-                if (!Mathf.Approximately(speed, Rings[i].spinSpeed) || axis != Rings[i].spinAxis)
-                    Rings[i].SetSpin(speed, axis);
-            }
+            int open = Mathf.Min(2 + Wave / 5, Layout.Openings.Length);
+            for (int i = 0; i < open; i++) Breaches.Add(i);
+            DrawPaths();
         }
 
         void StepPods(float dt)
@@ -483,44 +509,27 @@ namespace CoreZero
                 var pod = Pods[i];
                 if (pod.Life < 0f) continue; // still in the hand
                 pod.Life -= dt;
-                int target = -1;
-                float best = 7f;
-                for (int s = 0; s < Sockets.Length; s++)
-                {
-                    var there = Sockets[s].Turret;
-                    if (there != null && !(pod.Fresh && CanUpgrade(pod.Kind, pod.Core, there))) continue;
-                    float d = Vector3.Distance(pod.Position, SocketPosition(s));
-                    if (d < best) { best = d; target = s; }
-                }
-                if (target >= 0)
-                {
-                    Vector3 to = SocketPosition(target) - pod.Position;
-                    if (to.magnitude < 0.6f || to.magnitude <= pod.Velocity.magnitude * dt + 0.6f)
-                    {
-                        Seat(pod, target);
-                        Pods.RemoveAt(i);
-                        continue;
-                    }
-                    // Soft magnetic homing: steer toward the socket without snapping.
-                    float speed = Mathf.Max(pod.Velocity.magnitude, 6f);
-                    pod.Velocity = Vector3.Lerp(pod.Velocity, to.normalized * speed, 1f - Mathf.Exp(-4f * dt));
-                }
                 pod.Position += pod.Velocity * dt;
-                if (pod.Life <= 0f || pod.Position.magnitude > Balance.ShellRadius)
+                if (pod.Kind == PodKind.Charge)
                 {
-                    Flux += pod.Paid; // a missed throw is refunded
+                    foreach (var t in Turrets)
+                        if (Vector3.Distance(t.Position, pod.Position) < 1f && Attach(pod, t)) break;
+                    foreach (var s in Shields)
+                        if (s.Box.Distance(pod.Position, out _) < 0.4f && !s.Charged && Pods.Remove(pod)) { s.Charged = true; break; }
+                    if (i >= Pods.Count || Pods[i] != pod) continue;
+                }
+                else if (Layout.NearestFace(pod.Position, 1f, out var at, out var up) && CanPlace(at, up))
+                {
+                    PlaceTurret(pod.Frame, at, up, pod.Core, pod.Paid);
+                    Pods.RemoveAt(i);
+                    continue;
+                }
+                if (pod.Life <= 0f || !Layout.Inside(pod.Position))
+                {
+                    Refund(pod); // a missed throw costs nothing
                     Pods.RemoveAt(i);
                 }
             }
-        }
-
-        void Seat(Pod pod, int socket)
-        {
-            var there = Sockets[socket].Turret;
-            if (there != null) { Raise(there, pod.Invested); return; }
-            var turret = PlaceTurret(pod.Kind, socket, pod.Invested, pod.Core);
-            turret.Level = pod.Level;
-            turret.Health = MaxHealth(turret) * pod.Condition;
         }
 
         void StepPickups(float dt, Vector3 player)
@@ -530,17 +539,17 @@ namespace CoreZero
             {
                 var p = Pickups[i];
                 Vector3 to = player - p.Position;
-                Vector3 pull = to.magnitude < reach ? to.normalized * 9f : -p.Position.normalized * 0.6f;
+                // Out of the hand's reach it drifts to the reactor, which banks it.
+                Vector3 pull = to.magnitude < reach ? to.normalized * 9f : -p.Position.normalized * 2f;
                 foreach (var t in Turrets)
-                    if (t.Kind == TurretKind.Siphon && !t.Disabled &&
-                        Vector3.Distance(Position(t), p.Position) < Reach(t))
-                        pull = to.normalized * 6f;
+                    if (t.Kind == TurretKind.Siphon && !t.Disabled && Vector3.Distance(t.Position, p.Position) < Reach(t))
+                        pull = to.normalized * 8f;
                 p.Velocity = Vector3.Lerp(p.Velocity, pull, 1f - Mathf.Exp(-3f * dt));
                 p.Position += p.Velocity * dt;
                 if (to.magnitude < 0.8f) CollectFlux(p);
                 else if (p.Position.magnitude < Balance.CoreRadius + 0.3f)
                 {
-                    Flux += p.Value; // the reactor banks anything that drifts into it
+                    Flux += p.Value;
                     Pickups.RemoveAt(i);
                 }
             }

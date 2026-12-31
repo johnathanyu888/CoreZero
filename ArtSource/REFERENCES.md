@@ -89,3 +89,14 @@ Shapes only; every model is our own geometry, in the station palette.
 - Enemies: the preview of CGTrader "Sci-Fi Combat Drones Pack"
   (https://www.cgtrader.com/3d-models/space/other/sci-fi-combat-drones-pack): four-rotor hulls,
   spiked star, eye sphere, swept darts.
+
+## Pivot: things the player handles
+
+Looked up on Bing image search, 2026-12-31. Shapes only, our own geometry, station palette.
+
+- Obstacles: Echo Arena screenshots (angular floating blocks with lit edges; no side colours).
+- Start button: industrial green mushroom push button in a yellow enclosure. Detonator: red mushroom stop button in a yellow guard.
+- C4: taped explosive block with keypad and wires (Sketchfab "C4 Explosive" by _Vadim2020_).
+- Guns: white sci-fi shotguns with twin barrels and rows of cells (TurboSquid "3D Sci Fi Shotgun" 2328418).
+- Saber: chrome cylinder hilt with ribbed black grip (replica hilts; our own design, no film prop copied).
+- Shop bench: sci-fi armoury workbench with lit shelf racks. Wires and plugs: Half-Life: Alyx upgrade and wiring puzzles.

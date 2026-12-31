@@ -9,6 +9,13 @@ namespace CoreZero
     /// picture cards and flat rows, built as meshes so they stay sharp in the headset.</summary>
     public static class Ui
     {
+        /// <summary>Destroy that also works when tests drive the scene outside Play mode.</summary>
+        public static void Discard(Object thing)
+        {
+            if (Application.isPlaying) Object.Destroy(thing);
+            else Object.DestroyImmediate(thing);
+        }
+
         public static readonly Color White = new Color(0.94f, 0.96f, 1f), Note = new Color(0.72f, 0.74f, 0.82f),
             Ink = new Color32(46, 46, 49, 255), Teal = new Color32(42, 150, 156, 255), TealBright = new Color32(70, 224, 232, 255),
             Blue = new Color32(60, 190, 245, 255), Amber = new Color32(255, 176, 32, 255), Red = new Color32(232, 70, 82, 255),

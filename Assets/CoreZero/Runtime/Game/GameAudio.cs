@@ -35,7 +35,7 @@ namespace CoreZero
             Make(FxKind.Deploy, 0.35f, t => (Sine(110f, t) * Mathf.Exp(-14f * t) + Noise() * Mathf.Exp(-60f * t) * 0.5f + Sine(880f, t) * Mathf.Exp(-22f * (t - 0.18f) * (t - 0.18f) * 30f) * 0.25f) * 0.7f);
             Make(FxKind.Pickup, 0.2f, t => Sine(t < 0.07f ? 1320f : 1760f, t) * Mathf.Exp(-14f * t) * 0.35f);
             Make(FxKind.Hurt, 0.5f, t => (Sine(55f, t) + Rumble(0.05f) * 3f) * Mathf.Exp(-7f * t) * 0.6f);
-            Make(FxKind.Shift, 1.6f, t => (Sweep(70f, 40f, t, 1.6f) * 0.6f + Sine(143f, t) * 0.2f * Sine(7f, t) + Rumble(0.03f) * 2f) * Mathf.Sin(Mathf.PI * t / 1.6f) * 0.6f);
+            Make(FxKind.Click, 0.08f, t => (Sine(2200f, t) + Noise() * 0.6f) * Mathf.Exp(-110f * t) * 0.4f);
             Make(FxKind.Breach, 1f, t => Mathf.Sign(Sine(220f, t)) * (Sine(3f, t) > 0f ? 0.18f : 0f));
             lastPlayed = new float[clips.Length];
 
@@ -81,7 +81,7 @@ namespace CoreZero
             next = (next + 1) % sources.Length;
             source.transform.position = fx.From;
             // Station-wide alarms are heard everywhere.
-            source.spatialBlend = fx.Kind == FxKind.Alarm || fx.Kind == FxKind.Hurt || fx.Kind == FxKind.Shift ? 0f : 1f;
+            source.spatialBlend = fx.Kind == FxKind.Alarm || fx.Kind == FxKind.Hurt ? 0f : 1f;
             source.clip = clips[kind];
             source.Play();
         }

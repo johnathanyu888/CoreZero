@@ -22,36 +22,17 @@ namespace CoreZero
                 if (e.Dead) continue;
                 Afflictions(e, dt);
                 if (e.Dead) continue;
-                if (e.Stun > 0f) { e.Stun -= dt; e.Position += e.Velocity * dt; continue; }
+                e.Remaining = Flow.Distance(e.Position);
+                if (e.Stun > 0f) { e.Stun -= dt; e.Position += e.Velocity * dt; Collide(e); continue; }
                 e.Timer -= dt;
                 var stats = Balance.Enemies[(int)e.Kind];
-                switch (e.Kind)
-                {
-                    case EnemyKind.Swarmer: Charge(e, stats.Speed, 18f, dt); break;
-                    case EnemyKind.Splitter: Charge(e, stats.Speed, 40f, dt); break;
-                    case EnemyKind.Phantom: Charge(e, stats.Speed, 30f, dt); break;
-                    case EnemyKind.Warden: Charge(e, stats.Speed, 50f, dt); break;
-                    case EnemyKind.Dart:
-                        // Jinks across its own path, hard to lead.
-                        Vector3 side = Vector3.Cross(e.Position, Vector3.up).normalized;
-                        e.Position += side * Mathf.Sin(Time * 6f + e.Id) * 4f * dt;
-                        Charge(e, stats.Speed, 14f, dt);
-                        break;
-                    case EnemyKind.Leech: StepLeech(e, stats, dt); break;
-                    case EnemyKind.Breacher:
-                        if (e.Position.magnitude > 13f) Steer(e, Vector3.zero, stats.Speed, dt);
-                        else
-                        {
-                            Drift(e, dt);
-                            if (e.Timer <= 0f) FireAt(e);
-                        }
-                        break;
-                    case EnemyKind.Disruptor: StepDisruptor(e, stats, dt); break;
-                    case EnemyKind.Hijacker: StepHijacker(e, stats, dt); break;
-                    case EnemyKind.Carrier: StepCarrier(e, stats, dt); break;
-                    case EnemyKind.Mender: StepMender(e, stats, dt); break;
-                    case EnemyKind.Bomber: StepBomber(e, stats, dt); break;
-                }
+                if (e.Kind == EnemyKind.Dart) // jinks across its own path, hard to lead
+                    e.Position += Vector3.Cross(e.Facing, Vector3.up).normalized * Mathf.Sin(Time * 6f + e.Id) * 4f * dt;
+                if (e.Kind == EnemyKind.Disruptor) Jam(e);
+                if (e.Kind == EnemyKind.Mender) Mend(e, dt);
+                if (Balance.Attacks[(int)e.Kind].Ranged) Shell(e, stats, dt);
+                else Raid(e, stats, dt);
+                Collide(e);
             }
         }
 
@@ -80,203 +61,165 @@ namespace CoreZero
             e.Position += e.Velocity * dt;
         }
 
-        /// <summary>Straight for the reactor, spending itself on arrival.</summary>
-        void Charge(Enemy e, float speed, float damage, float dt)
+        /// <summary>Follow the path until the reactor is in range and in sight, then stand off and fire.</summary>
+        void Shell(Enemy e, EnemyStats stats, float dt)
         {
-            Steer(e, Vector3.zero, speed, dt);
-            if (e.Position.magnitude >= Balance.CoreRadius + 0.8f) return;
-            DamageReactor(damage);
-            Kill(e, false);
-        }
-
-        void StepCarrier(Enemy e, EnemyStats stats, float dt)
-        {
-            if (e.Launched >= 8) { Charge(e, stats.Speed, 80f, dt); return; }
-            if (e.Position.magnitude > 16f) { Steer(e, Vector3.zero, stats.Speed, dt); return; }
+            var attack = Balance.Attacks[(int)e.Kind];
+            bool carrierEmpty = e.Kind == EnemyKind.Carrier && e.Launched >= 8;
+            if (carrierEmpty || e.Position.magnitude > attack.Range || Walled(e.Position, Vector3.zero))
+            {
+                Follow(e, stats, dt);
+                return;
+            }
             Drift(e, dt);
+            e.Facing = -e.Position.normalized;
             if (e.Timer > 0f) return;
-            e.Timer = 4f;
-            e.Launched++;
-            Spawn(EnemyKind.Swarmer, e.Position - e.Position.normalized * 1.8f);
-        }
-
-        void StepMender(Enemy e, EnemyStats stats, float dt)
-        {
-            Enemy patient = null;
-            float best = float.MaxValue;
-            foreach (var other in Enemies)
+            e.Timer = attack.Interval;
+            if (e.Kind == EnemyKind.Carrier)
             {
-                if (other == e || other.Dead || other.Kind == EnemyKind.Mender) continue;
-                float d = Vector3.Distance(other.Position, e.Position);
-                if (d < 6f) other.Health = Mathf.Min(other.MaxHealth, other.Health + 12f * Balance.HealthScale(Wave) * dt);
-                if (d < best) { best = d; patient = other; }
+                e.Launched++;
+                Spawn(EnemyKind.Swarmer, e.Position + e.Facing * 1.8f);
+                return;
             }
-            if (patient == null) Charge(e, stats.Speed, 20f, dt);
-            else if (best > 3f) Steer(e, patient.Position, stats.Speed, dt);
-            else Drift(e, dt);
-        }
-
-        void StepBomber(Enemy e, EnemyStats stats, float dt)
-        {
-            var target = NearestTurret(e.Position);
-            if (target == null) { Charge(e, stats.Speed, 40f, dt); return; }
-            Vector3 goal = Position(target);
-            Steer(e, goal, stats.Speed, dt, ignoreRings: (goal - e.Position).magnitude < 3f);
-            if (Vector3.Distance(e.Position, goal) >= 1.2f) return;
-            DamageTurret(target, 70f);
-            Kill(e, false);
-        }
-
-        Turret NearestTurret(Vector3 from)
-        {
-            Turret target = null;
-            float best = float.MaxValue;
-            foreach (var t in Turrets)
-            {
-                float d = (Position(t) - from).sqrMagnitude;
-                if (d < best) { best = d; target = t; }
-            }
-            return target;
-        }
-
-        /// <summary>A breacher shells the reactor and the nearest turret by turns.</summary>
-        void FireAt(Enemy e)
-        {
-            e.Timer = 2.5f;
-            Turret target = null;
-            float best = 24f;
-            if (e.Shots++ % 2 == 0)
-                foreach (var t in Turrets)
-                {
-                    float d = Vector3.Distance(Position(t), e.Position);
-                    if (d < best && !Blocked(e.Position, Position(t))) { best = d; target = t; }
-                }
-            Vector3 goal = target != null ? Position(target) : Vector3.zero;
             Projectiles.Add(new Projectile
-            { Position = e.Position, Velocity = (goal - e.Position).normalized * 9f, Damage = target != null ? 45f : 30f, Life = 5f, Hostile = true, Target = target });
+            { Position = e.Position, Velocity = e.Facing * 12f, Damage = attack.Damage, Life = 6f, Hostile = true });
         }
 
-        void StepLeech(Enemy e, EnemyStats stats, float dt)
+        /// <summary>Go for a weapon or shield within notice; otherwise follow the path and spend itself on the reactor.</summary>
+        void Raid(Enemy e, EnemyStats stats, float dt)
         {
+            var attack = Balance.Attacks[(int)e.Kind];
             if (e.Clamped != null)
             {
-                var host = e.Clamped;
-                e.Position = Position(host) + SocketUp(host.Socket) * 0.5f;
+                e.Position = e.Clamped.Position + e.Clamped.Up * 0.5f;
                 e.Velocity = Vector3.zero;
-                DamageTurret(host, 6f * dt);
+                DamageTurret(e.Clamped, attack.Damage * dt);
                 return;
             }
-            var target = NearestTurret(e.Position);
-            if (target == null)
-            {
-                Steer(e, Vector3.zero, stats.Speed, dt);
-                if (e.Position.magnitude < Balance.CoreRadius + 0.8f) { DamageReactor(30f); Kill(e, false); }
-                return;
-            }
-            Vector3 goal = Position(target);
-            Steer(e, goal, stats.Speed, dt, ignoreRings: (goal - e.Position).magnitude < 3f);
-            if (Vector3.Distance(e.Position, goal) < 1f)
-            {
-                e.Clamped = target;
-                target.Leeches++;
-                Events.Add(new Fx(FxKind.Alarm, goal));
-            }
-        }
 
-        void StepDisruptor(Enemy e, EnemyStats stats, float dt)
-        {
-            Vector3 goal = Vector3.zero;
-            float best = float.MaxValue;
+            Turret turret = null;
+            Shield shield = null;
+            float best = attack.Range;
             foreach (var t in Turrets)
             {
-                float d = (Position(t) - e.Position).sqrMagnitude;
-                if (d < best) { best = d; goal = Position(t); }
+                float d = Vector3.Distance(t.Position, e.Position);
+                if (d < best && !Walled(e.Position, t.Position)) { best = d; turret = t; }
             }
-            float distance = Vector3.Distance(e.Position, goal);
-            if (distance > 4f) Steer(e, goal, stats.Speed, dt);
-            else { e.Velocity = ZeroG.Damp(e.Velocity, 3f, dt); e.Position += e.Velocity * dt; }
+            foreach (var s in Shields)
+            {
+                float d = s.Box.Distance(e.Position, out _);
+                if (d < best && d < 3f) { best = d; shield = s; turret = null; }
+            }
+
+            float radius = Balance.Enemies[(int)e.Kind].Radius;
+            if (turret != null)
+            {
+                Steer(e, turret.Position, stats.Speed, dt);
+                if (Vector3.Distance(e.Position, turret.Position) >= radius + 0.8f) return;
+                if (e.Kind == EnemyKind.Leech)
+                {
+                    e.Clamped = turret;
+                    turret.Leeches++;
+                    Events.Add(new Fx(FxKind.Alarm, turret.Position));
+                }
+                else if (e.Kind == EnemyKind.Bomber) { DamageTurret(turret, 70f); Kill(e, false); }
+                else DamageTurret(turret, attack.Damage * dt);
+            }
+            else if (shield != null)
+            {
+                float gap = shield.Box.Distance(e.Position, out var normal);
+                if (gap > radius + 0.4f) Steer(e, e.Position - normal * gap, stats.Speed, dt);
+                else if (e.Kind == EnemyKind.Bomber) { DamageShield(shield, 140f); Kill(e, false); }
+                else { Drift(e, dt); DamageShield(shield, Mathf.Max(attack.Damage, 6f) * dt); }
+            }
+            else Follow(e, stats, dt);
+        }
+
+        /// <summary>Along the flow field; arriving costs the reactor.</summary>
+        void Follow(Enemy e, EnemyStats stats, float dt)
+        {
+            Steer(e, Flow.Next(e.Position), stats.Speed, dt);
+            if (e.Position.magnitude >= Balance.CoreRadius + 1.2f) return;
+            DamageReactor(Impact[(int)e.Kind]);
+            Kill(e, false);
+        }
+
+        // What reaching the reactor does, in EnemyKind order.
+        static readonly float[] Impact = { 18f, 30f, 60f, 25f, 250f, 14f, 40f, 80f, 20f, 40f, 50f, 30f };
+
+        /// <summary>An EMP pulse silences weapons near the disruptor.</summary>
+        void Jam(Enemy e)
+        {
             if (e.Timer > 0f) return;
             e.Timer = 6f;
             Events.Add(new Fx(FxKind.Burst, e.Position));
             foreach (var t in Turrets)
-                if (Vector3.Distance(Position(t), e.Position) < 7f) t.Silenced = 3f;
-            if (Turrets.Count == 0) DamageReactor(15f);
+                if (Vector3.Distance(t.Position, e.Position) < 6f) t.Silenced = 3f;
         }
 
-        void StepHijacker(Enemy e, EnemyStats stats, float dt)
+        void Mend(Enemy e, float dt)
         {
-            if (e.Ring >= 0)
-            {
-                e.Position = Rings[e.Ring].transform.TransformPoint(e.RingLocal);
-                e.Velocity = Vector3.zero;
-                DamageReactor(2f * dt);
-                return;
-            }
-            int ring = Rings.Length - 1;
-            Vector3 local = Rings[ring].transform.InverseTransformPoint(e.Position);
-            local.y = 0f;
-            Vector3 onRing = (local.sqrMagnitude > 0.01f ? local.normalized : Vector3.right) * Rings[ring].radius;
-            Vector3 goal = Rings[ring].transform.TransformPoint(onRing);
-            Steer(e, goal, stats.Speed, dt, ignoreRings: true);
-            if (Vector3.Distance(e.Position, goal) < 1.2f)
-            {
-                e.Ring = ring;
-                e.RingLocal = onRing;
-                Events.Add(new Fx(FxKind.Alarm, goal));
-            }
+            foreach (var other in Enemies)
+                if (other != e && !other.Dead && other.Kind != EnemyKind.Mender && Vector3.Distance(other.Position, e.Position) < 6f)
+                    other.Health = Mathf.Min(other.MaxHealth, other.Health + 12f * Balance.HealthScale(Wave) * dt);
         }
 
-        /// <summary>Seek plus analytic avoidance of the core, the rings and flock mates. No navmesh.</summary>
-        void Steer(Enemy e, Vector3 goal, float speed, float dt, bool ignoreRings = false)
+        /// <summary>Keep bodies out of blocks and inside the arena.</summary>
+        void Collide(Enemy e)
+        {
+            if (e.Clamped != null) return;
+            float radius = Mathf.Min(0.8f, Balance.Enemies[(int)e.Kind].Radius);
+            foreach (var box in Layout.Obstacles) Push(e, box, radius);
+            foreach (var shield in Shields) Push(e, shield.Box, radius);
+            e.Position = Layout.Clamp(e.Position, radius);
+        }
+
+        static void Push(Enemy e, Box box, float radius)
+        {
+            float gap = box.Distance(e.Position, out var normal);
+            if (gap < radius) e.Position += normal * (radius - gap);
+        }
+
+        /// <summary>Seek the goal, keeping apart from flock mates.</summary>
+        void Steer(Enemy e, Vector3 goal, float speed, float dt)
         {
             float radius = Balance.Enemies[(int)e.Kind].Radius;
-            Vector3 to = goal - e.Position;
-            Vector3 desired = to.normalized;
-
-            // Go around the reactor when it sits between the enemy and a goal elsewhere.
-            if (goal.sqrMagnitude > 1f)
-            {
-                float t = Mathf.Clamp01(Vector3.Dot(-e.Position, to) / Mathf.Max(0.01f, to.sqrMagnitude));
-                Vector3 closest = e.Position + to * t;
-                if (closest.magnitude < Balance.CoreRadius + 1.5f)
-                    desired += (closest.sqrMagnitude > 0.01f ? closest.normalized : Vector3.up) * 1.5f;
-            }
-            if (!ignoreRings)
-                foreach (var ring in Rings)
-                {
-                    float gap = ring.Distance(e.Position + e.Velocity * 0.35f, out var normal) - radius;
-                    if (gap < 1.2f) desired += normal * ((1.2f - gap) * 1.6f);
-                }
+            Vector3 desired = (goal - e.Position).normalized;
             foreach (var other in Enemies)
             {
                 if (other == e || other.Dead) continue;
                 Vector3 apart = e.Position - other.Position;
-                float want = radius + Balance.Enemies[(int)other.Kind].Radius + 0.4f;
+                float want = radius + Balance.Enemies[(int)other.Kind].Radius + 0.2f;
                 float d = apart.magnitude;
-                if (d < want && d > 0.001f) desired += apart / d * (want - d);
+                if (d < want && d > 0.001f) desired += apart / d * (want - d) * 0.6f;
             }
             if (e.Trait == Trait.Swift) speed *= 1.5f;
             if (e.Chill > 0f) speed *= 1f - e.ChillStrength;
             foreach (var t in Turrets)
-                if (t.Kind == TurretKind.Siphon && !t.Disabled && Vector3.Distance(Position(t), e.Position) < Reach(t))
+                if (t.Kind == TurretKind.Siphon && !t.Disabled && Vector3.Distance(t.Position, e.Position) < Reach(t))
                 {
-                    float slow = (t.Overdrive > 0f ? 0.7f : 0.5f) + 0.06f * (t.Level - 1) + 0.1f * Count(Boost.Signature, t.Kind);
+                    float slow = (t.Overdrive > 0f ? 0.7f : 0.5f) + 0.1f * Count(Boost.Signature, t);
                     speed *= 1f - Mathf.Min(0.85f, e.Trait == Trait.Coldproof ? slow * 0.5f : slow);
                     break;
                 }
-            e.Velocity = Vector3.Lerp(e.Velocity, desired.normalized * speed, 1f - Mathf.Exp(-2.5f * dt));
+            e.Velocity = Vector3.Lerp(e.Velocity, desired.normalized * speed, 1f - Mathf.Exp(-4f * dt));
             e.Position += e.Velocity * dt;
+            if (e.Velocity.sqrMagnitude > 0.05f) e.Facing = e.Velocity.normalized;
         }
 
         public void DamageTurret(Turret turret, float amount)
         {
             turret.Health -= amount;
-            if (turret.Health > 0f) return;
+            if (turret.Health > 0f || !Turrets.Contains(turret)) return;
+            Remove(turret);
+        }
+
+        void Remove(Turret turret)
+        {
             foreach (var e in Enemies) if (e.Clamped == turret) e.Clamped = null;
             turret.Leeches = 0;
-            Events.Add(new Fx(FxKind.Burst, Position(turret)));
+            Events.Add(new Fx(FxKind.Burst, turret.Position));
             Mines.RemoveAll(m => m.Owner == turret);
-            Sockets[turret.Socket].Turret = null;
             Turrets.Remove(turret);
         }
 
@@ -293,15 +236,15 @@ namespace CoreZero
                 if (t.Disabled) continue;
                 var stats = Balance.Turrets[(int)t.Kind];
                 float reach = Reach(t), damage = stats.Damage * Power(t);
-                float speed = 1f + 0.15f * Count(Boost.Rate, t.Kind);
-                int signature = Count(Boost.Signature, t.Kind);
+                float speed = 1f + 0.2f * Count(Boost.Rate, t);
+                int signature = Count(Boost.Signature, t);
                 bool hot = t.Overdrive > 0f;
-                Vector3 muzzle = Position(t);
+                Vector3 muzzle = t.Position;
 
                 if (t.Kind == TurretKind.Aegis || t.Kind == TurretKind.Siphon)
                 {
                     // For these two the rate upgrade is self-repair.
-                    RepairTurret(t, 4f * Count(Boost.Rate, t.Kind) * dt);
+                    RepairTurret(t, 4f * Count(Boost.Rate, t) * dt);
                     speed = 1f;
                 }
 
@@ -339,7 +282,7 @@ namespace CoreZero
                         if (t.Cooldown > 0f || MineCount(t) >= 6 + 2 * signature) break;
                         t.Cooldown = stats.Interval / speed * (hot ? 0.3f : 1f);
                         // Thrown outward, where trouble comes from, and left drifting.
-                        var toss = muzzle.normalized * 2f + new Vector3(Range(-1f, 1f), Range(-1f, 1f), Range(-1f, 1f));
+                        var toss = t.Up * 2f + new Vector3(Range(-1f, 1f), Range(-1f, 1f), Range(-1f, 1f));
                         // With anyone within twice its reach, it throws at them instead.
                         var prey = Target(muzzle, reach * 2f, piercing: true);
                         if (prey != null) toss = (prey.Position - muzzle).normalized * 6f + toss * 0.2f;
@@ -359,8 +302,12 @@ namespace CoreZero
         /// <summary>Frames that pick one target and shoot at it.</summary>
         void Aimed(Turret t, TurretStats stats, Vector3 muzzle, float reach, float damage, float speed, int signature, bool hot, float dt)
         {
-            var target = Target(muzzle, reach, t.Kind == TurretKind.Rail, t.Core == Core.Photon);
-            if (target == null) { t.Ramp = 0f; return; }
+            var target = Target(muzzle, reach, t.Kind == TurretKind.Rail, t.Core == Core.Photon, t.Priority);
+            if (target == null)
+            {
+                t.Ramp = t.Kind == TurretKind.Repeater ? Mathf.Max(0f, t.Ramp - dt) : 0f;
+                return;
+            }
             t.Aim = (target.Position - muzzle).normalized;
             int core = (int)t.Core;
             float falloff = Mathf.Min(1f, Balance.RailFalloff + 0.15f * signature);
@@ -386,7 +333,11 @@ namespace CoreZero
             if (t.Kind == TurretKind.Repeater)
             {
                 if (hot) interval *= 0.5f;
-                if (Has(Boost.SpinUp)) interval /= 1f + Mathf.Abs(Rings[t.Ring].spinSpeed) / 40f;
+                if (Has(Boost.SpinUp))
+                {
+                    t.Ramp = Mathf.Min(1f, t.Ramp + interval / 4f);
+                    interval /= 1f + 0.6f * t.Ramp;
+                }
             }
             t.Cooldown = interval;
             t.Shots++;
@@ -410,7 +361,7 @@ namespace CoreZero
                     }
                     break;
                 case TurretKind.Arc:
-                    Chain(muzzle, target, (hot ? 8 : 3) + t.Level - 1 + 2 * signature, damage, hot, t);
+                    Chain(muzzle, target, (hot ? 8 : 3) + 2 * signature, damage, hot, t);
                     break;
                 case TurretKind.Rail:
                     Events.Add(new Fx(FxKind.Beam, muzzle, muzzle + t.Aim * reach, core));
@@ -444,7 +395,7 @@ namespace CoreZero
                     for (int i = 0; i < salvo; i++)
                     {
                         var quarry = others.Count > 0 ? others[i % others.Count] : target;
-                        var fan = Quaternion.AngleAxis((i - (salvo - 1) * 0.5f) * 18f, muzzle.normalized) * t.Aim;
+                        var fan = Quaternion.AngleAxis((i - (salvo - 1) * 0.5f) * 18f, t.Up) * t.Aim;
                         Projectiles.Add(new Projectile
                         { Position = muzzle, Velocity = fan * 14f, Damage = damage, Life = 4f, Homing = quarry, Source = t });
                     }
@@ -461,7 +412,7 @@ namespace CoreZero
             if (t.Drones.Count > wing) t.Drones.RemoveRange(wing, t.Drones.Count - wing);
             var targets = InRange(muzzle, reach);
             if (t.Core != Core.Photon) targets.RemoveAll(e => e.Cloaked);
-            targets.Sort((a, b) => a.Position.sqrMagnitude.CompareTo(b.Position.sqrMagnitude));
+            targets.Sort((a, b) => a.Remaining.CompareTo(b.Remaining));
             bool fire = t.Cooldown <= 0f;
             if (fire) t.Cooldown = Balance.Turrets[(int)t.Kind].Interval / speed;
             for (int i = 0; i < t.Drones.Count; i++)
@@ -512,7 +463,7 @@ namespace CoreZero
             var list = new List<Enemy>();
             foreach (var e in Enemies)
                 if (!e.Dead && Vector3.Distance(from, e.Position) < range + Balance.Enemies[(int)e.Kind].Radius &&
-                    !Blocked(from, e.Position)) list.Add(e);
+                    !Walled(from, e.Position)) list.Add(e);
             return list;
         }
 
@@ -521,12 +472,12 @@ namespace CoreZero
         {
             if (e.Dead) return;
             Core core = tower.Core;
-            float potency = 1f + 0.5f * Count(Boost.Potency, core), duration = 1f + 0.5f * Count(Boost.Duration, core);
+            float potency = 1f + 0.5f * Count(Boost.Potency, tower), duration = 1f + 0.5f * Count(Boost.Duration, tower);
             bool grounded = e.Trait == Trait.Grounded;
             switch (core)
             {
                 case Core.Kinetic:
-                    if (!grounded) Shove(e, 0.25f * Count(Boost.Duration, core) * weight);
+                    if (!grounded) Shove(e, 0.25f * Count(Boost.Duration, tower) * weight);
                     break;
                 case Core.Incendiary:
                     if (e.Trait == Trait.Fireproof) break;
@@ -552,62 +503,72 @@ namespace CoreZero
                     break;
                 case Core.Salvage:
                     e.SalvageBonus = 0.35f * potency;
+                    e.Mend = 2f * Count(Boost.Duration, tower);
                     break;
             }
-            DamageEnemy(e, damage, from, piercing, core);
+            DamageEnemy(e, damage, from, piercing, core, tower);
             if (core != Core.Plasma || !splash) return;
             float radius = 2.5f * duration;
             for (int i = Enemies.Count - 1; i >= 0; i--)
             {
                 var other = Enemies[i];
                 if (other != e && !other.Dead && other.Trait != Trait.Fireproof && Vector3.Distance(other.Position, e.Position) < radius)
-                    DamageEnemy(other, damage * 0.35f * potency, e.Position, false, core);
+                    DamageEnemy(other, damage * 0.35f * potency, e.Position, false, core, tower);
             }
         }
 
-        static void Shove(Enemy e, float distance)
+        /// <summary>Back along the way it came.</summary>
+        void Shove(Enemy e, float distance)
         {
-            if (distance <= 0f || e.Ring >= 0 || e.Clamped != null) return;
-            e.Position = Vector3.ClampMagnitude(e.Position + e.Position.normalized * distance, Balance.ShellRadius - 1f);
+            if (distance <= 0f || e.Clamped != null) return;
+            e.Position -= e.Facing * distance;
+            Collide(e);
         }
 
-        /// <summary>Two Arc Pylons that drift close enough form a live lightning fence.</summary>
+        /// <summary>Two Arc Pylons mounted close enough form a live lightning fence.</summary>
         void StepFences(float dt)
         {
             for (int i = 0; i < Turrets.Count; i++)
                 for (int j = i + 1; j < Turrets.Count; j++)
                 {
                     Turret a = Turrets[i], b = Turrets[j];
-                    if (a.Kind != TurretKind.Arc || b.Kind != TurretKind.Arc || a.Ring == b.Ring) continue;
+                    if (a.Kind != TurretKind.Arc || b.Kind != TurretKind.Arc) continue;
                     if (a.Disabled || b.Disabled) continue;
-                    Vector3 from = Position(a), to = Position(b);
-                    if (Vector3.Distance(from, to) > 11f) continue;
+                    Vector3 from = a.Position, to = b.Position;
+                    if (Vector3.Distance(from, to) > 9f || Walled(from, to)) continue;
                     Events.Add(new Fx(FxKind.Arc, from, to, (int)a.Core));
                     Line(from, (to - from).normalized, Vector3.Distance(from, to), 0.8f, 35f * Mathf.Min(Power(a), Power(b)) * dt, 1f, a, dt);
                 }
         }
 
-        /// <summary>Of the enemies in range, the one nearest the reactor; plates that would stop the shot come last.</summary>
-        public Enemy Target(Vector3 from, float range, bool piercing = false, bool seesCloaked = false)
+        /// <summary>The enemy this priority picks; plates that would stop the shot come last.</summary>
+        public Enemy Target(Vector3 from, float range, bool piercing = false, bool seesCloaked = false, Priority priority = Priority.First)
         {
             Enemy best = null;
             float bestScore = float.MaxValue;
             foreach (var e in Enemies)
             {
-                if (e.Dead || (e.Cloaked && !seesCloaked) || Vector3.Distance(from, e.Position) >= range || Blocked(from, e.Position)) continue;
-                bool plated = e.Shield && !piercing && Vector3.Dot((from - e.Position).normalized, -e.Position.normalized) > 0.35f;
-                float score = e.Position.magnitude + (plated ? 100f : 0f);
-                if (score < bestScore) { bestScore = score; best = e; }
+                if (e.Dead || (e.Cloaked && !seesCloaked)) continue;
+                float distance = Vector3.Distance(from, e.Position);
+                if (distance >= range) continue;
+                float score = priority == Priority.First ? e.Remaining : priority == Priority.Last ? -e.Remaining :
+                    priority == Priority.Strongest ? -e.Health : distance;
+                if (e.Shield && !piercing && Vector3.Dot((from - e.Position).normalized, e.Facing) > 0.35f) score += 1e6f;
+                if (score < bestScore && !Walled(from, e.Position)) { bestScore = score; best = e; }
             }
             return best;
         }
 
-        /// <summary>The reactor blocks line of sight.</summary>
-        public static bool Blocked(Vector3 from, Vector3 to)
+        /// <summary>The reactor and the obstacles block line of sight. Your own nanoshields let shots through.</summary>
+        public static bool Walled(Vector3 from, Vector3 to)
         {
             Vector3 d = to - from;
             float t = Mathf.Clamp01(Vector3.Dot(-from, d) / Mathf.Max(0.0001f, d.sqrMagnitude));
-            return (from + d * t).magnitude < Balance.CoreRadius * 0.95f;
+            // A point already at the reactor is aiming at it, not through it.
+            if (to.magnitude > Balance.CoreRadius && (from + d * t).magnitude < Balance.CoreRadius * 0.95f) return true;
+            foreach (var box in Layout.Obstacles)
+                if (box.Crosses(from, to)) return true;
+            return false;
         }
 
         /// <summary>Hits everything along a segment, nearest first; each body passed through can soak up some of the shot.</summary>
@@ -661,10 +622,64 @@ namespace CoreZero
 
         // ---------------------------------------------------------------- shots
 
-        public void FireBolt(Vector3 from, Vector3 direction, float damage)
+        public readonly bool[] Owned = { true, false };
+        public int GunTier { get; private set; } = 1;
+        public float Saber { get; private set; } = 1f; // energy, 0..1
+        public bool SaberLit { get; private set; }
+
+        public bool BuyGun(Gun gun)
         {
-            Projectiles.Add(new Projectile { Position = from, Velocity = direction.normalized * 35f, Damage = damage * Balance.PlayerScale(Wave) * (1f + 0.3f * Count(Boost.Blaster)), Life = 1.6f });
+            if (Phase != Phase.Build || Owned[(int)gun] || Balance.GunCost[(int)gun] > Flux) return false;
+            Flux -= Balance.GunCost[(int)gun];
+            Owned[(int)gun] = true;
+            return true;
+        }
+
+        /// <summary>Better ammunition for both guns and the saber.</summary>
+        public int GunUpgradeCost => 120 * GunTier * GunTier;
+        public bool UpgradeGuns()
+        {
+            if (Phase != Phase.Build || GunTier >= 4 || GunUpgradeCost > Flux) return false;
+            Flux -= GunUpgradeCost;
+            GunTier++;
+            return true;
+        }
+
+        float Arm => Balance.PlayerScale(Wave) * (1f + 0.6f * (GunTier - 1)) * (1f + 0.3f * Count(Boost.Blaster));
+        public static float FireDelay(Gun gun) => gun == Gun.Sidearm ? 0.35f : 0.9f;
+
+        public void Fire(Gun gun, Vector3 from, Vector3 direction, float boost = 1f)
+        {
+            if (!Owned[(int)gun]) return;
+            int pellets = gun == Gun.Sidearm ? 1 : 7;
+            for (int i = 0; i < pellets; i++)
+            {
+                var spread = i == 0 ? Vector3.zero : new Vector3(Range(-1f, 1f), Range(-1f, 1f), Range(-1f, 1f)) * 0.08f;
+                Projectiles.Add(new Projectile
+                { Position = from, Velocity = (direction.normalized + spread).normalized * 40f, Damage = (gun == Gun.Sidearm ? 7f : 6f) * Arm * boost, Life = 1.4f });
+            }
             Events.Add(new Fx(FxKind.Bolt, from, from + direction));
+        }
+
+        public void SetSaber(bool lit) => SaberLit = lit && (SaberLit ? Saber > 0f : Saber > 0.15f);
+
+        /// <summary>The blade from hilt to tip cuts whatever it passes through while lit.</summary>
+        public void Slice(Vector3 hilt, Vector3 tip, float dt)
+        {
+            if (!SaberLit) return;
+            Vector3 blade = tip - hilt;
+            foreach (var e in Enemies.ToArray())
+            {
+                float t = Mathf.Clamp01(Vector3.Dot(e.Position - hilt, blade) / Mathf.Max(0.0001f, blade.sqrMagnitude));
+                if (!e.Dead && Vector3.Distance(hilt + blade * t, e.Position) < Balance.Enemies[(int)e.Kind].Radius + 0.1f)
+                    DamageEnemy(e, 70f * Arm * dt, hilt, piercing: true);
+            }
+        }
+
+        void StepSaber(float dt)
+        {
+            Saber = Mathf.Clamp01(Saber + (SaberLit ? -dt / Balance.SaberSeconds : dt / Balance.SaberRecharge));
+            if (Saber <= 0f) SaberLit = false;
         }
 
         void StepProjectiles(float dt)
@@ -673,8 +688,6 @@ namespace CoreZero
             {
                 var p = Projectiles[i];
                 Vector3 previous = p.Position;
-                if (p.Hostile && p.Target != null && Sockets[p.Target.Socket].Turret == p.Target) // shells track their turret
-                    p.Velocity = (Position(p.Target) - p.Position).normalized * p.Velocity.magnitude;
                 if (p.Homing != null && !p.Homing.Dead)
                     p.Velocity = Vector3.Lerp(p.Velocity, (p.Homing.Position - p.Position).normalized * 18f, 1f - Mathf.Exp(-6f * dt));
                 p.Position += p.Velocity * dt;
@@ -687,24 +700,16 @@ namespace CoreZero
                     Projectiles.RemoveAt(i);
                     continue;
                 }
-                bool gone = p.Life <= 0f || p.Position.magnitude > Balance.ShellRadius;
+                bool gone = p.Life <= 0f || !Layout.Inside(p.Position);
                 if (!gone && p.Hostile)
                 {
                     foreach (var t in Turrets)
                     {
-                        if (t.Kind != TurretKind.Aegis || t.Disabled ||
-                            Vector3.Distance(Position(t), p.Position) > Reach(t)) continue;
+                        if (t.Kind != TurretKind.Aegis || t.Disabled || Vector3.Distance(t.Position, p.Position) > Reach(t)) continue;
                         Events.Add(new Fx(FxKind.Burst, p.Position));
-                        if (t.Overdrive > 0f) { p.Velocity = -p.Velocity; p.Hostile = false; p.Target = null; p.Source = t; p.Damage = 60f * Power(t) * Balance.PlayerScale(Wave); p.Life = 4f; }
-                        else { DamageTurret(t, p.Damage * 0.3f); gone = true; }
+                        if (t.Overdrive > 0f) { p.Velocity = -p.Velocity; p.Hostile = false; p.Source = t; p.Damage = 60f * Power(t) * Balance.PlayerScale(Wave); p.Life = 4f; }
+                        else { DamageTurret(t, p.Damage * 0.3f); gone = true; } // the dome soaks what it catches
                         break;
-                    }
-                    if (!gone && p.Hostile)
-                    {
-                        Turret hit = null;
-                        foreach (var t in Turrets)
-                            if (Vector3.Distance(Position(t), p.Position) < 0.8f) { hit = t; break; }
-                        if (hit != null) { DamageTurret(hit, p.Damage); gone = true; }
                     }
                     if (!gone && p.Hostile && p.Position.magnitude < Balance.CoreRadius + 0.3f)
                     {
@@ -724,14 +729,16 @@ namespace CoreZero
                         else
                         {
                             Hit(e, p.Source, p.Damage, previous);
-                            if (p.Source.Kind == TurretKind.Aegis && Count(Boost.Signature, TurretKind.Aegis) > 0)
+                            if (p.Source.Kind == TurretKind.Aegis && Count(Boost.Signature, p.Source) > 0)
                                 foreach (var caught in InRange(p.Position, 3f)) Hit(caught, p.Source, p.Damage * 0.5f, p.Position, splash: false);
                         }
                         Events.Add(new Fx(FxKind.Burst, p.Position));
                         gone = true;
                         break;
                     }
-                    if (!gone && p.Position.magnitude < Balance.CoreRadius) gone = true;
+                    if (!gone)
+                        foreach (var box in Layout.Obstacles)
+                            if (box.Crosses(previous, p.Position)) { gone = true; break; }
                 }
                 if (gone) Projectiles.RemoveAt(i);
             }
@@ -742,7 +749,7 @@ namespace CoreZero
         {
             if (velocity.magnitude < 2f) return false;
             foreach (var t in Turrets)
-                if (Vector3.Distance(position, Position(t)) < 1.3f) { OverchargeTurret(t); return true; }
+                if (Vector3.Distance(position, t.Position) < 1.3f) { OverchargeTurret(t); return true; }
             if (position.magnitude < Balance.CoreRadius + 0.6f)
             {
                 RestoreReactor(60f);

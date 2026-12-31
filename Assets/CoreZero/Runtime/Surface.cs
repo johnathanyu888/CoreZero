@@ -5,11 +5,12 @@ namespace CoreZero
     /// <summary>Anything that can be grabbed, pushed off and collided with. Analytic, so moving rings cannot tunnel or jitter.</summary>
     public class Surface : MonoBehaviour
     {
-        public enum Shape { InsideSphere, Sphere, Ring }
+        public enum Shape { InsideSphere, Sphere, Ring, InsideBox, Box }
 
         public Shape shape;
         public float radius = 1f;
         public float tubeRadius = 0.4f;
+        public Vector3 half = Vector3.one; // boxes only, axis aligned
         [Tooltip("Degrees per second about spinAxis. 0 = static.")]
         public float spinSpeed;
         public Vector3 spinAxis = Vector3.up;
@@ -60,6 +61,23 @@ namespace CoreZero
                 Vector3 away = p - onCircle;
                 normal = transform.TransformDirection(away.sqrMagnitude > 1e-8f ? away.normalized : Vector3.up);
                 return away.magnitude - tubeRadius;
+            }
+
+            if (shape == Shape.Box) return new Box(transform.position, half).Distance(point, out normal);
+            if (shape == Shape.InsideBox)
+            {
+                Vector3 q = point - transform.position;
+                float gap = float.MaxValue;
+                normal = Vector3.up;
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    float d = half[axis] - Mathf.Abs(q[axis]);
+                    if (d >= gap) continue;
+                    gap = d;
+                    normal = Vector3.zero;
+                    normal[axis] = q[axis] > 0f ? -1f : 1f;
+                }
+                return gap;
             }
 
             Vector3 offset = point - transform.position;

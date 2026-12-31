@@ -76,12 +76,12 @@ namespace CoreZero
             new[] { "Hot Dome", "Wide Dome", "Nanoweave|Repairs itself 4/s", "Layered Field", "Field Surplus", "Burst Mirror|Reflected shells explode" },
             new[] { "Sharp Tethers", "Long Tethers", "Living Hull|Repairs itself 4/s", "Anchor Frame", "Spool Reuse", "Deep Drag|Slows 10% more" },
             new[] { "Heavy Shells", "High Arc", "Auto Breech", "Blast Shield", "Cast Tubes", "Wide Blast|Blast radius +40%" },
-            new[] { "Focus Crystal", "Collimator", "Coolant Loop|Deals damage 15% faster", "Heat Jacket", "Lens Recycling", "Quick Ramp|Reaches full power sooner" },
+            new[] { "Focus Crystal", "Collimator", "Coolant Loop|Deals damage 20% faster", "Heat Jacket", "Lens Recycling", "Quick Ramp|Reaches full power sooner" },
             new[] { "Warheads", "Booster Stage", "Rack Feeder", "Armoured Rack", "Bulk Ordnance", "Extra Tube|Fires 1 more missile" },
             new[] { "Flechettes", "Choke", "Drum Feed", "Flak Apron", "Scrap Shot", "Wide Spread|Cone 30% wider" },
             new[] { "Shaped Charges", "Launch Springs", "Fast Arming", "Sealed Bay", "Simple Fuses", "Minefield|Holds 2 more mines" },
             new[] { "Resonator", "Broadcast Horn", "Short Cycle", "Shock Mounts", "Lean Emitter", "Repulsor|Pulses shove enemies back" },
-            new[] { "Drone Lasers", "Signal Mast", "Quick Cells|Drones fire 15% faster", "Hangar Doors", "Printed Drones", "Third Wing|Launches 1 more drone" },
+            new[] { "Drone Lasers", "Signal Mast", "Quick Cells|Drones fire 20% faster", "Hangar Doors", "Printed Drones", "Third Wing|Launches 1 more drone" },
         };
 
         static readonly string[][] CoreUpgrades =
@@ -100,17 +100,17 @@ namespace CoreZero
         static readonly (Boost boost, int cap, string name, string text)[] Station =
         {
             (Boost.ChainCell, 1, "Chain Cell", "Cells chain to a second turret"),
-            (Boost.SpinUp, 1, "Spin Up", "Ring spin boosts Repeater fire rate"),
-            (Boost.LaunchPower, 1, "Launch", "Launching amplifies your blaster"),
+            (Boost.SpinUp, 1, "Spin Up", "Repeaters speed up as they keep firing"),
+            (Boost.LaunchPower, 1, "Launch", "Launching amplifies your guns"),
             (Boost.CoreArmour, 99, "Armour", "Reactor +150 max, repairs 250"),
-            (Boost.Calibration, 99, "Calibrate", "All turrets +12% damage"),
-            (Boost.Salvage, 2, "Salvage", "Turrets cost 15% less"),
+            (Boost.Calibration, 99, "Calibrate", "All weapons +12% damage"),
+            (Boost.Salvage, 2, "Salvage", "Weapons cost 15% less"),
             (Boost.Magnet, 2, "Magnet", "Flux magnet reach +6 m"),
             (Boost.LongOverdrive, 99, "Overdrive", "Overdrive lasts 10 s longer"),
-            (Boost.Blaster, 3, "Palm Charger", "Your blaster hits 30% harder"),
+            (Boost.Blaster, 3, "Hot Loads", "Your guns hit 30% harder"),
             (Boost.Cells, 3, "Rich Cells", "Thrown cells hit 30% harder"),
-            (Boost.Repair, 2, "Field Medic", "You repair turrets 50% faster"),
-            (Boost.Resale, 1, "Buy Back", "Selling returns 90%"),
+            (Boost.Repair, 2, "Field Medic", "You repair weapons 50% faster"),
+            (Boost.Resale, 1, "Demolition", "C4 charges cost half"),
         };
 
         public const int FirstCoreUpgrade = Frames * 6, FirstStationUpgrade = FirstCoreUpgrade + Cores * 3;
@@ -123,7 +123,7 @@ namespace CoreZero
         static Upgrade[] BuildUpgrades()
         {
             var list = new List<Upgrade>();
-            string[] plain = { "{0} damage +20%", "{0} range +15%", "{0} rate +15%", "{0} health +30%", "{0} costs 15% less" };
+            string[] plain = { "{0} damage +35% per tier", "{0} range +15% per tier", "{0} rate +20% per tier", "{0} health +30% per tier", "{0} costs 15% less" };
             for (int f = 0; f < Frames; f++)
                 for (int b = 0; b < 6; b++)
                 {
@@ -141,7 +141,7 @@ namespace CoreZero
                     list.Add(new Upgrade
                     {
                         Id = list.Count, Core = c, Boost = Boost.Potency + b, Cap = 3, Name = parts[0],
-                        Text = CoreNames[c] + ": " + (parts.Length > 1 ? parts[1].ToLowerInvariant() : "turrets +15% damage")
+                        Text = CoreNames[c] + ": " + (parts.Length > 1 ? parts[1].ToLowerInvariant() : "weapons +25% damage per tier")
                     });
                 }
             foreach (var s in Station)

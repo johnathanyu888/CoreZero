@@ -8,6 +8,7 @@ Shader "CoreZero/Hull"
         [NoScaleOffset] _Maps ("Surface maps", 2DArray) = "" {}
         [NoScaleOffset] _Env ("Station reflection", Cube) = "black" {}
         _EnvStrength ("Reflection", Float) = 1
+        _Wall ("Arena wall", Float) = 0
     }
     SubShader
     {
@@ -26,6 +27,8 @@ Shader "CoreZero/Hull"
             CBUFFER_START(UnityPerMaterial)
                 float _EnvStrength;
                 float4 _Tint; // per unit: recolours the lit parts (tower core, enemy trait)
+                float _Damage; // per unit, 0 to 1: scorched, cracked and dimmed in place of a health bar
+                float _Wall;
             CBUFFER_END
             float _Alarm;
 
@@ -97,7 +100,7 @@ Shader "CoreZero/Hull"
                 float3 weight = pow(abs(objectNormal), 4.0);
                 weight /= weight.x + weight.y + weight.z;
                 // The hull is 25 m away: bigger features and deeper relief there, or the mips flatten them.
-                float far = smoothstep(24.5, 26.5, length(i.world));
+                float far = _Wall; // arena walls: seen from far off
                 scale *= 1.0 - 0.6 * far;
                 float3 p = i.local * scale;
                 float3 px = ddx(p), py = ddy(p);
@@ -141,36 +144,35 @@ Shader "CoreZero/Hull"
 
                 float fresnel = pow(1.0 - saturate(dot(n, v)), 4.0);
 
-                // Reflections: the baked station (projected onto the shell sphere, sharper on smoother metal)
+                // Reflections: the baked station (projected onto the arena box, sharper on smoother metal)
                 // plus the live core, which follows the alarm colour.
                 float3 r = reflect(-v, n);
                 float sharp = 1.0 - roughness;
-                float along_ = dot(i.world, r);
-                float3 hit = i.world + r * (-along_ + sqrt(max(along_ * along_ - dot(i.world, i.world) + 28.0 * 28.0, 0.0)));
+                static const float3 Middle = float3(0.0, 0.0, 24.0), Half = float3(12.0, 9.0, 30.0); // Layout.cs
+                float3 exits = (Half * (step(0.0, r) * 2.0 - 1.0) - (i.world - Middle)) / (r + 1e-5);
+                float3 hit = i.world - Middle + r * min(exits.x, min(exits.y, exits.z));
                 float3 env = SAMPLE_TEXTURECUBE_LOD(_Env, sampler_Env, hit, roughness * 6.0).rgb * _EnvStrength;
                 env += _CoreColor.rgb * pow(saturate(dot(r, l)), 2.0 + 40.0 * sharp) * 1.5;
                 colour += lerp(f0, max(f0, sharp), fresnel) * env * (0.35 + sharp);
                 colour += diffuse * SAMPLE_TEXTURECUBE_LOD(_Env, sampler_Env, n, 6.0).rgb * _EnvStrength * 0.6; // lamp bounce
                 colour += zone * fresnel * 0.3; // rim light picks silhouettes out of the dark
 
-                // Hull walls are lit from the middle of the room, not by the key light, so every direction reads alike.
+                // Walls are lit from the middle of the arena, not by the key light, so every direction reads alike.
                 float shell = far;
                 if (shell > 0.0)
                 {
-                    // A soft pool of light round each of the six hatches, dark between them.
-                    float3 an0 = abs(i.world);
-                    float3 hatch = an0.x > an0.y && an0.x > an0.z ? float3(sign(i.world.x), 0, 0) : an0.y > an0.z ? float3(0, sign(i.world.y), 0) : float3(0, 0, sign(i.world.z));
-                    float3 toHatch = i.world - hatch * 28.0;
-                    // Each hatch lamp flickers on its own noise.
-                    float flicker = 0.9 + 0.2 * Noise(float3(_Time.y * 5.0, dot(hatch, float3(1.0, 3.0, 7.0)) * 4.0, 0.5));
-                    float pool = exp(-dot(toHatch, toHatch) / 70.0) * flicker;
-                    float facing = saturate(dot(n, l));
-                    float3 wall = diffuse * (zone * (0.15 + 0.85 * facing * facing) + 0.02 + _CoreColor.rgb * wrap * 0.2) * (0.5 + 1.6 * pool);
+                    // A lamp every 12 m down the middle line, each flickering on its own noise.
+                    float station = clamp(round(i.world.z / 12.0), 0.0, 4.0);
+                    float3 lamp = float3(0.0, 0.0, station * 12.0);
+                    float3 toLamp = lamp - i.world;
+                    float flicker = 0.9 + 0.2 * Noise(float3(_Time.y * 5.0, station * 11.0, 0.5));
+                    float pool = exp(-dot(toLamp, toLamp) / 260.0) * flicker;
+                    float3 toward = normalize(toLamp);
+                    float facing = saturate(dot(n, toward));
+                    float3 wall = diffuse * (zone * (0.25 + 0.75 * facing * facing) + 0.02 + _CoreColor.rgb * wrap * 0.2) * (0.6 + 1.4 * pool);
                     wall += lerp(f0, 1.0, fresnel) * env * sharp * sharp * 1.5;
-                    // The hatch lamp itself, 5 m off the wall: glancing highlights pick out every scratch and seam.
-                    float3 lamp = normalize(hatch * 23.0 - i.world);
-                    wall += (diffuse * 0.5 * saturate(dot(n, lamp)) + Specular(n, v, lamp, f0, max(roughness, 0.45))) * zone * pool * 1.5;
-                    // Alarm beacon: a red bar of light sweeping the hull.
+                    wall += (diffuse * 0.4 * facing + Specular(n, v, toward, f0, max(roughness, 0.45))) * zone * pool * 1.5;
+                    // Alarm beacon: a red bar of light sweeping the walls.
                     float2 beam = float2(cos(_Time.y * 2.4), sin(_Time.y * 2.4));
                     wall += diffuse * float3(3.0, 0.15, 0.2) * _Alarm * pow(saturate(dot(normalize(i.world.xz + 1e-4), beam)), 12.0);
                     // Fine square grain like the panelling there; only near enough that it cannot shimmer.
@@ -196,9 +198,22 @@ Shader "CoreZero/Hull"
                 float miss = length(_WorldSpaceCameraPos - v * min(along, distance(_WorldSpaceCameraPos, i.world)));
                 colour += _CoreColor.rgb * 0.015 * (1.0 - shell) * saturate(1.0 - miss / 12.0);
                 // The reactor glows hardest at its waist, so the column keeps its colour instead of blowing out to white.
-                float core = 0.4 + 0.9 * saturate(1.0 - abs(i.world.y) / 2.6);
+                float core = 0.4 + 0.9 * saturate(1.0 - abs(i.world.y) / 1.65);
                 core *= 0.55 + 0.9 * Noise(i.world * 2.2 - float3(0, _Time.y * 1.7, 0));
-                return half4(colour * (1.0 - i.emission.a) + lerp(i.emission.rgb, _CoreColor.rgb * core, i.emission.a), 1); // no teal base under an alarm colour
+                float3 glowing = lerp(i.emission.rgb, _CoreColor.rgb * core, i.emission.a);
+                float3 result = colour * (1.0 - i.emission.a);
+                if (_Damage > 0.0)
+                {
+                    // Scorch patches spread, cracks open and glow like embers, and the lamps gutter.
+                    float patches = Noise(i.local * 7.0) * 0.7 + Noise(i.local * 19.0) * 0.3;
+                    float scorch = smoothstep(1.0 - _Damage * 0.85, 1.12 - _Damage * 0.85, patches);
+                    float crack = 1.0 - smoothstep(0.0, 0.045 * _Damage, abs(Noise(i.local * 5.0 + 31.0) - 0.5));
+                    result *= lerp(1.0, 0.12, scorch);
+                    float flicker = 1.0 - _Damage * 0.6 * step(0.55, Noise(float3(_Time.y * 9.0, i.local.x * 3.0, i.local.y * 3.0)));
+                    glowing *= lerp(1.0, 0.15, _Damage) * flicker;
+                    result += float3(1.6, 0.35, 0.03) * crack * _Damage * (0.6 + 0.4 * Noise(i.local * 11.0 + _Time.y * 2.0));
+                }
+                return half4(result + glowing, 1); // no teal base under an alarm colour
             }
             ENDHLSL
         }

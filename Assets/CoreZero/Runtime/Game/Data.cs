@@ -2,7 +2,11 @@ using UnityEngine;
 
 namespace CoreZero
 {
-    public enum Phase { Briefing, Combat, Intermission, Draft, Won, Lost }
+    public enum Phase { Build, Combat, Won, Lost }
+    public enum Priority { First, Last, Strongest, Closest }
+    public enum PodKind { Weapon, Shield, Charge }
+    public enum Slot { Chamber, Barrel, Feed, Plating, Module, CoreMod }
+    public enum Gun { Sidearm, Scattergun }
 
     public readonly struct TurretStats
     {
@@ -19,6 +23,15 @@ namespace CoreZero
         public readonly int Flux;
         public EnemyStats(float health, float speed, float radius, int flux)
         { Health = health; Speed = speed; Radius = radius; Flux = flux; }
+    }
+
+    /// <summary>How a body fights: ranged ones shell the reactor once within Range, melee ones go for what they can reach.</summary>
+    public readonly struct Attack
+    {
+        public readonly bool Ranged;
+        public readonly float Range, Damage, Interval;
+        public Attack(bool ranged, float range, float damage, float interval)
+        { Ranged = ranged; Range = range; Damage = damage; Interval = interval; }
     }
 
     /// <summary>All balance numbers in one place.</summary>
@@ -57,9 +70,22 @@ namespace CoreZero
             new EnemyStats(45f, 4f, 0.45f, 14),
         };
 
-        public const int MaxLevel = 3;
-        static readonly float[] LevelScale = { 1f, 1.6f, 2.2f };
-        public static float Damage(int level) => LevelScale[level - 1];
+        // For melee bodies: Range is how far off they notice a weapon or shield, Damage is per second in contact.
+        public static readonly Attack[] Attacks =
+        {
+            new Attack(false, 3f, 10f, 0f),  // Swarmer
+            new Attack(false, 8f, 7f, 0f),   // Leech
+            new Attack(true, 18f, 30f, 2.5f), // Breacher
+            new Attack(false, 8f, 8f, 0f),   // Disruptor
+            new Attack(false, 6f, 30f, 0f),  // Hijacker
+            new Attack(true, 10f, 5f, 1.2f), // Dart
+            new Attack(false, 3f, 14f, 0f),  // Splitter
+            new Attack(true, 24f, 0f, 4f),   // Carrier: launches swarmers
+            new Attack(true, 12f, 6f, 2f),   // Mender
+            new Attack(false, 8f, 0f, 0f),   // Bomber: rams
+            new Attack(true, 13f, 18f, 2.5f), // Warden
+            new Attack(true, 11f, 14f, 1.6f), // Phantom
+        };
 
         public const float HealthGrowth = 1.112f, SwarmGap = 0.6f, HeavyGap = 1.6f;
 
@@ -74,10 +100,14 @@ namespace CoreZero
         public const float ReactorHealth = 1000f;
         public const int StartingFlux = 160;
         public const float OverdriveSeconds = 15f;
-        public const float ShellRadius = 28f, CoreRadius = 4f;
+        public const float CoreRadius = 2.5f;
+        public const int ShieldCost = 25, ChargeCost = 30;
+        public const float ShieldHealth = 260f, SaberSeconds = 6f, SaberRecharge = 14f;
+        public static readonly Vector3 ShieldHalf = new Vector3(2f, 2f, 0.3f);
+        public static readonly int[] GunCost = { 0, 220 };
     }
 
-    public enum FxKind { Tracer, Bolt, Arc, Beam, Burst, Alarm, Deploy, Pickup, Hurt, Shift, Breach }
+    public enum FxKind { Tracer, Bolt, Arc, Beam, Burst, Alarm, Deploy, Pickup, Hurt, Breach, Click }
 
     /// <summary>Something the simulation did this tick that the view should show.</summary>
     public readonly struct Fx
@@ -89,18 +119,38 @@ namespace CoreZero
         public Fx(FxKind kind, Vector3 at) : this(kind, at, at) { }
     }
 
+    /// <summary>A bought weapon part: which upgrade it is, how good, and whether its wires are plugged in.</summary>
+    public class Part
+    {
+        public int Upgrade, Tier;
+        public bool Wired;
+    }
+
     public class Turret
     {
         public TurretKind Kind;
         public Core Core;
-        public int Ring, Socket, Id, Shots;
-        public float Ramp; // laser warm-up
+        public Priority Priority;
+        public int Id, Shots;
+        public Vector3 At, Up = Vector3.up; // where it is bolted, and the face's direction
+        public Vector3 Position => At + Up * 0.8f;
+        public readonly Part[] Parts = new Part[6];
+        public float Ramp; // laser warm-up, repeater spin-up
         public Enemy Locked;
         public readonly System.Collections.Generic.List<Vector3> Drones = new System.Collections.Generic.List<Vector3>();
         public float Health, Cooldown, Overdrive, Silenced;
-        public int Leeches, Level = 1, Invested;
+        public int Leeches;
+        public bool Charged; // a C4 charge is stuck to it
         public Vector3 Aim = Vector3.forward;
         public bool Disabled => Silenced > 0f || Leeches > 0;
+    }
+
+    public class Shield
+    {
+        public int Id;
+        public Box Box;
+        public float Health;
+        public bool Charged;
     }
 
     public class Enemy
@@ -109,45 +159,48 @@ namespace CoreZero
         public Trait Trait;
         public int Id;
         public float MaxHealth, Barrier, BarrierDelay, Burn, BurnTime, Chill, ChillStrength, Exposed, Revealed;
-        public float SalvageBonus; // extra flux if it dies marked
+        public float SalvageBonus, Mend; // extra flux, and reactor repair, if it dies marked
         public bool Guarded; // a Warden is covering it
         public int Launched;
-        public bool Cloaked => Kind == EnemyKind.Phantom && Revealed <= 0f && Position.magnitude > 10f;
-        public Vector3 Position, Velocity;
+        public float Remaining; // path left to the reactor
+        public bool Cloaked => Kind == EnemyKind.Phantom && Revealed <= 0f && Remaining > 12f;
+        public Vector3 Position, Velocity, Facing = Vector3.back;
         public float Health, Timer, Stun;
-        public int Shots;
         public bool Shield; // breacher front plate
-        public Turret Clamped; // leech on a turret
-        public int Ring = -1; // hijacker on a ring
-        public Vector3 RingLocal;
         public bool Dead;
+        public Turret Clamped;
     }
 
     public class Projectile
     {
         public Vector3 Position, Velocity;
-        public float Damage, Life, Blast; // Blast > 0: explodes with this radius
-        public bool Hostile;
-        public Turret Target; // hostile shells
-        public Turret Source; // tower shots: carries the core
+        public float Damage, Life;
+        public bool Hostile; // bound for the reactor
+        public float Blast; // mortar shells
+        public Turret Source; // carries its weapon's core
         public Enemy Homing;
     }
-    public class Mine { public Vector3 Position, Velocity; public Turret Owner; }
-    public class Pickup { public Vector3 Position, Velocity; public int Value; }
-    public class Pod
+
+    public class Mine
     {
-        public TurretKind Kind;
-        public Core Core;
         public Vector3 Position, Velocity;
-        public float Life, Condition = 1f; // health fraction carried over when a turret is moved
-        public int Paid, Invested, Level = 1; // Paid comes back on a miss or a sale
-        public bool Fresh => Paid == Invested; // only a new pod upgrades; a moved turret just re-seats
+        public Turret Owner;
     }
 
-    public struct Socket
+    public class Pickup
     {
-        public int Ring;
-        public Vector3 Local, LocalUp; // ring space
-        public Turret Turret;
+        public Vector3 Position, Velocity;
+        public int Value;
+    }
+
+    /// <summary>Something bought and in the hand, or thrown and looking for its place.</summary>
+    public class Pod
+    {
+        public PodKind Kind;
+        public TurretKind Frame;
+        public Core Core;
+        public Vector3 Position, Velocity;
+        public float Life = -1f; // negative while held
+        public int Paid;
     }
 }
