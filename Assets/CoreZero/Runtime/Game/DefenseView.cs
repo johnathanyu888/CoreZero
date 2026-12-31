@@ -9,6 +9,7 @@ namespace CoreZero
     {
         [Header("Templates (inactive scene objects)")]
         public GameObject[] turretModels; // indexed by TurretKind
+        public GameObject bandModel, droneModel, mineModel;
         public GameObject[] enemyModels;  // indexed by EnemyKind
         public GameObject fluxModel, podModel;
         public Transform[] levers;
@@ -16,6 +17,12 @@ namespace CoreZero
         public Transform leftHand, head;
 
         public Transform[] PaletteSlots { get; private set; }
+        public Transform[] PaletteOrbs { get; private set; }
+        TextMeshPro coreLabel;
+        Transform nextPanel;
+        static readonly int TintId = Shader.PropertyToID("_Tint");
+        MaterialPropertyBlock tint;
+        readonly object[] droneKeys = new object[256];
 
         static readonly Color Cyan = new Color(0.35f, 0.86f, 0.9f), Amber = new Color(1f, 0.55f, 0.05f),
             Crimson = new Color(1f, 0.1f, 0.2f), Gold = new Color(1f, 0.75f, 0.15f), Violet = new Color(0.55f, 0.4f, 1f),
@@ -58,17 +65,16 @@ namespace CoreZero
         TextMeshPro status, fluxText, coreText, incoming;
         readonly List<TextMeshPro> marks = new List<TextMeshPro>();
         readonly List<LineRenderer> offers = new List<LineRenderer>(); // where a held pod can go
-        static readonly string[] EnemyNames = { "SWARM", "LEECH", "BREACH", "EMP", "HIJACK" };
         Phase lastPhase;
         GameAudio sound;
         Vector3 cardAnchor;
-        readonly TextMeshPro[] slotCosts = new TextMeshPro[5];
-        readonly Mesh[] slotCards = new Mesh[5];
-        static readonly string[] TurretNames = { "REPEATER", "ARC", "RAIL", "AEGIS", "SIPHON" };
-        static readonly string[] TurretArt = { "repeater", "arcpylon", "raillance", "aegis", "siphon" };
-        static readonly string[] ModNames = { "CHAIN CELL", "SPIN UP", "LAUNCH", "ARMOUR", "CALIBRATE", "SALVAGE", "MAGNET", "OVERDRIVE" };
+        readonly TextMeshPro[] slotCosts = new TextMeshPro[Content.Frames];
+        readonly Mesh[] slotCards = new Mesh[Content.Frames];
+        static readonly string[] TurretArt = { "repeater", "arcpylon", "raillance", "aegis", "siphon", "mortar", "laser", "missile", "flak", "minelayer", "pulse", "dronebay" };
+        // Picture for each station upgrade, from ChainCell on.
+        static readonly string[] StationArt = { "mod0", "mod1", "mod2", "mod3", "mod4", "mod5", "mod6", "mod7", "mod2", "mod7", "mod3", "mod5" };
         (Phase, int, int, int, int) shownStatus;
-        (int, int) shownPalette = (-1, -1);
+        (int, int, Core) shownPalette = (-1, -1, Core.Kinetic);
         float hurt;
 
         public GameObject ModelOf(object key) => live.TryGetValue(key, out var go) ? go : null;
@@ -96,29 +102,48 @@ namespace CoreZero
             Ui.Text(wrist, "CORE", 0.011f, 0.052f, 0.006f, Ui.Note);
             fluxText = Ui.Text(wrist, "", 0.028f, -0.052f, -0.018f, Ui.Amber);
             coreText = Ui.Text(wrist, "", 0.028f, 0.052f, -0.018f, Ui.Blue);
-            incoming = Ui.Text(wrist, "", 0.0095f, 0f, -0.055f, Color.white, width: 0.22f);
+            nextPanel = Ui.Node("Next Wave", wrist, new Vector3(0f, -0.115f, 0f));
+            Ui.Terminal(nextPanel, 0.23f, 0.07f, Ui.Screen);
+            incoming = Ui.Text(nextPanel, "", 0.0092f, 0f, 0f, Color.white, width: 0.22f);
             Ui.Gauge(wrist, new Vector2(0.082f, 0.004f), Ui.Amber, new Vector3(-0.093f, -0.04f, -0.001f), 5);
             coreBar = Ui.Gauge(wrist, new Vector2(0.082f, 0.004f), Color.white, new Vector3(0.011f, -0.04f, -0.001f), 5);
 
             palette = new GameObject("Build Palette").transform;
             palette.SetParent(transform, false);
-            PaletteSlots = new Transform[turretModels.Length];
-            for (int k = 0; k < turretModels.Length; k++)
+            // Two rows of frame cards, a row of core rings above: touch a ring, then take a card.
+            PaletteSlots = new Transform[Content.Frames];
+            for (int k = 0; k < Content.Frames; k++)
             {
-                var slot = new GameObject(Balance.Turrets[k].Name).transform;
+                var slot = new GameObject(Content.FrameNames[k]).transform;
                 slot.SetParent(palette, false);
-                float a = Mathf.Lerp(-70f, 70f, k / 4f) * Mathf.Deg2Rad;
-                slot.localPosition = new Vector3(Mathf.Sin(a) * 0.27f, 0.09f + Mathf.Cos(a) * 0.08f, 0f);
+                int column = k % 6;
+                float x = (column - 2.5f) * 0.096f;
+                slot.localPosition = new Vector3(x, k < 6 ? 0.2f : 0.075f, x * x * 0.9f);
                 var mini = Instantiate(turretModels[k], slot);
                 mini.SetActive(true);
-                mini.transform.localPosition = Vector3.down * 0.04f;
-                mini.transform.localScale = Vector3.one * 0.06f;
-                var tag = Ui.Node("tag", slot, new Vector3(0f, -0.105f, 0f));
-                slotCards[k] = Ui.Card(tag, new Vector2(0.084f, 0.112f), TurretArt[k], Color.white, 0.008f).GetComponent<MeshFilter>().sharedMesh;
-                Ui.Text(tag, TurretNames[k], 0.014f, 0f, -0.027f, Color.white);
-                slotCosts[k] = Ui.Text(tag, "", 0.013f, 0f, -0.044f, Ui.Note);
+                mini.transform.localPosition = new Vector3(0f, 0.002f, -0.02f);
+                mini.transform.localScale = Vector3.one * 0.034f;
+                var tag = Ui.Node("tag", slot, Vector3.zero);
+                slotCards[k] = Ui.Card(tag, new Vector2(0.088f, 0.116f), TurretArt[k], Color.white, 0.008f).GetComponent<MeshFilter>().sharedMesh;
+                mini.SetActive(false); // the card art already shows the frame
+                Ui.Text(tag, Content.FrameNames[k], 0.0115f, 0f, -0.028f, Color.white);
+                slotCosts[k] = Ui.Text(tag, "", 0.011f, 0f, -0.044f, Ui.Note);
                 PaletteSlots[k] = slot;
             }
+            PaletteOrbs = new Transform[Content.Cores];
+            for (int i = 0; i < Content.Cores; i++)
+            {
+                var orb = new GameObject(Content.CoreNames[i]).transform;
+                orb.SetParent(palette, false);
+                orb.localPosition = new Vector3((i - 4) * 0.062f, 0.3f, 0f);
+                var ring = Instantiate(bandModel, orb);
+                ring.SetActive(true);
+                ring.transform.localScale = Vector3.one * 0.044f;
+                ring.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+                Tint(ring, Content.CoreColours[i]);
+                PaletteOrbs[i] = orb;
+            }
+            coreLabel = Ui.Text(palette, "", 0.018f, 0f, 0.345f, Color.white, width: 0.7f);
             palette.gameObject.SetActive(false);
 
             // Upgrades: the Echo "select game mode" screen, three picture cards on one terminal.
@@ -130,7 +155,7 @@ namespace CoreZero
             {
                 var card = Ui.Node("Card", draft, new Vector3((i - 1) * 0.31f, -0.025f, -0.006f));
                 cardArt[i] = Ui.Card(card, new Vector2(0.282f, 0.398f), "mod0", Color.white, 0.026f);
-                cardName[i] = Ui.Text(card, "", 0.035f, 0f, -0.092f, Color.white);
+                cardName[i] = Ui.Text(card, "", 0.028f, 0f, -0.092f, Color.white);
                 cardText[i] = Ui.Text(card, "", 0.022f, 0f, -0.148f, Ui.Note, width: 0.25f);
                 cards[i] = card;
             }
@@ -304,11 +329,32 @@ namespace CoreZero
             live.Remove(key);
         }
 
+        void Tint(GameObject go, Color colour)
+        {
+            tint ??= new MaterialPropertyBlock();
+            Vector4 linear = colour.linear * 1.6f;
+            linear.w = 1f;
+            tint.SetVector(TintId, linear);
+            foreach (var renderer in go.GetComponentsInChildren<MeshRenderer>(true)) renderer.SetPropertyBlock(tint);
+        }
+
         void Turrets(float dt)
         {
             foreach (var t in sim.Turrets)
             {
+                bool fresh = !live.ContainsKey(t);
                 var go = Get(t, turretModels[(int)t.Kind]);
+                if (fresh)
+                {
+                    if (go.transform.Find("band") == null)
+                    {
+                        var band = Instantiate(bandModel, go.transform);
+                        band.name = "band";
+                        band.SetActive(true);
+                        band.transform.localPosition = Vector3.zero;
+                    }
+                    Tint(go, Content.CoreColours[(int)t.Core]);
+                }
                 born.TryGetValue(t, out float age);
                 born[t] = age += dt;
                 go.transform.localScale = Vector3.one * (1f + 0.15f * (t.Level - 1)) * (age < 0.5f ? Ui.Back(age * 2f) : 1f); // unfold on deploy
@@ -328,17 +374,17 @@ namespace CoreZero
                 Vector3 muzzle = sim.Position(t);
                 if (t.Silenced > 0f && Random.value < dt * 6f) Arc(muzzle, muzzle + Random.onUnitSphere * 0.7f, Violet, 0.015f);
                 if (t.Leeches > 0 && Random.value < dt * 5f) Arc(muzzle, muzzle + Random.onUnitSphere * 0.5f, Crimson, 0.015f);
-                if (t.Health < Balance.MaxHealth(t.Kind, t.Level) * 0.5f && Random.value < dt * 3f) Burst(muzzle, 4);
+                if (t.Health < sim.MaxHealth(t) * 0.5f && Random.value < dt * 3f) Burst(muzzle, 4);
                 if (t.Overdrive > 0f && Random.value < dt * 8f) Arc(muzzle + Vector3.down * 0.4f, muzzle + Random.onUnitSphere * 0.8f, Gold, 0.02f);
                 if (t.Kind == TurretKind.Aegis && !t.Disabled && Random.value < dt * 5f)
                 {
                     // Dome shimmer: short arcs of latitude on the shield sphere.
-                    Vector3 a = Random.onUnitSphere * Balance.Reach(t.Kind, t.Level);
-                    Segment(muzzle + a, muzzle + Quaternion.AngleAxis(14f, Vector3.up) * a, t.Overdrive > 0f ? Gold : Cyan, 0.05f, 0.5f, 1f);
+                    Vector3 a = Random.onUnitSphere * sim.Reach(t);
+                    Segment(muzzle + a, muzzle + Quaternion.AngleAxis(14f, Vector3.up) * a, t.Overdrive > 0f ? Gold : Content.CoreColours[(int)t.Core], 0.05f, 0.5f, 1f);
                 }
                 if (t.Kind == TurretKind.Siphon && !t.Disabled && Random.value < dt * 10f)
                     foreach (var e in sim.Enemies)
-                        if (Vector3.Distance(e.Position, muzzle) < Balance.Reach(t.Kind, t.Level)) Segment(muzzle, e.Position, Cyan, 0.012f, 0.1f, 0.2f);
+                        if (Vector3.Distance(e.Position, muzzle) < sim.Reach(t)) Segment(muzzle, e.Position, Content.CoreColours[(int)t.Core], 0.012f, 0.1f, 0.2f);
             }
         }
 
@@ -365,7 +411,7 @@ namespace CoreZero
             for (int i = 0; i < offers.Count; i++)
             {
                 var there = sim.Sockets[i].Turret;
-                bool upgrade = held != null && held.Fresh && sim.CanUpgrade(held.Kind, there);
+                bool upgrade = held != null && held.Fresh && sim.CanUpgrade(held.Kind, held.Core, there);
                 offers[i].enabled = held != null && (there == null || upgrade);
                 if (!offers[i].enabled) continue;
                 Draw.Tint(offers[i], upgrade ? Gold : Cyan);
@@ -378,8 +424,21 @@ namespace CoreZero
         {
             foreach (var e in sim.Enemies)
             {
+                bool fresh = !live.ContainsKey(e);
                 var go = Get(e, enemyModels[(int)e.Kind]);
+                if (fresh) Tint(go, Content.TraitColours[(int)e.Trait]);
                 go.transform.position = e.Position;
+                go.transform.localScale = Vector3.one * (e.Cloaked ? 0.001f : e.Trait == Trait.Armoured ? 1.25f : 1f);
+                float radius = Balance.Enemies[(int)e.Kind].Radius;
+                // A cloaked body shows only as a shimmer; shields and wardens' cover show as arcs.
+                if (e.Cloaked && Random.value < dt * 6f) Arc(e.Position + Random.insideUnitSphere * 0.4f, e.Position + Random.insideUnitSphere * 0.4f, new Color(0.6f, 0.8f, 1f, 0.4f), 0.008f);
+                if (e.Barrier > 0f && Random.value < dt * 9f)
+                {
+                    Vector3 rim = Random.onUnitSphere * (radius + 0.25f);
+                    Segment(e.Position + rim, e.Position + Quaternion.AngleAxis(50f, Vector3.up) * rim, Content.TraitColours[(int)Trait.Shielded], 0.03f, 0.25f, 1f);
+                }
+                if (e.Guarded && Random.value < dt * 3f) Arc(e.Position, e.Position + Random.onUnitSphere * (radius + 0.3f), Gold, 0.01f);
+                if (e.BurnTime > 0f && Random.value < dt * 8f) Burst(e.Position, 2);
                 Vector3 face = e.Kind == EnemyKind.Breacher ? -e.Position : e.Velocity;
                 if (e.Clamped != null)
                 {
@@ -401,6 +460,22 @@ namespace CoreZero
 
         void Loose()
         {
+            foreach (var m in sim.Mines)
+            {
+                bool fresh = !live.ContainsKey(m);
+                var go = Get(m, mineModel);
+                if (fresh) Tint(go, Content.CoreColours[(int)m.Owner.Core]);
+                go.transform.SetPositionAndRotation(m.Position, Quaternion.Euler(0f, sim.Time * 40f, 0f));
+            }
+            int drones = 0;
+            foreach (var t in sim.Turrets)
+                for (int i = 0; i < t.Drones.Count && drones < droneKeys.Length; i++, drones++)
+                {
+                    var key = droneKeys[drones] ??= new object();
+                    var go = Get(key, droneModel);
+                    Tint(go, Content.CoreColours[(int)t.Core]);
+                    go.transform.SetPositionAndRotation(t.Drones[i], Quaternion.Euler(0f, sim.Time * 90f + i * 90f, 0f));
+                }
             foreach (var p in sim.Pickups)
             {
                 var go = Get(p, fluxModel);
@@ -458,6 +533,8 @@ namespace CoreZero
             sparks.Emit(emit, count);
         }
 
+        static Color Of(Fx fx, Color usual) => fx.Core >= 0 ? Content.CoreColours[fx.Core] : usual;
+
         void Events()
         {
             foreach (var fx in sim.Events)
@@ -465,11 +542,11 @@ namespace CoreZero
                 sound.Play(fx);
                 switch (fx.Kind)
                 {
-                    case FxKind.Tracer: Segment(fx.From, fx.To, Spark, 0.035f, 0.07f, 0.05f); Burst(fx.To, 2); Flash(fx.From, Spark, 3f, 0.08f); break;
-                    case FxKind.Bolt: Flash(fx.From, Cyan, 3f, 0.1f); break;
-                    case FxKind.Arc: Arc(fx.From, fx.To, Violet, 0.05f); Flash(fx.To, Violet, 6f, 0.12f); break;
-                    case FxKind.Beam: Segment(fx.From, fx.To, Cyan, 0.14f, 0.18f, 0.6f); Flash(fx.From, Cyan, 9f, 0.25f); break;
-                    case FxKind.Burst: Burst(fx.From, 40); Flash(fx.From, Spark, 9f, 0.4f); break;
+                    case FxKind.Tracer: Segment(fx.From, fx.To, Of(fx, Spark), 0.035f, 0.07f, 0.05f); Burst(fx.To, 2); Flash(fx.From, Of(fx, Spark), 3f, 0.08f); break;
+                    case FxKind.Bolt: Flash(fx.From, Of(fx, Cyan), 3f, 0.1f); break;
+                    case FxKind.Arc: Arc(fx.From, fx.To, Of(fx, Violet), 0.05f); Flash(fx.To, Of(fx, Violet), 6f, 0.12f); break;
+                    case FxKind.Beam: Segment(fx.From, fx.To, Of(fx, Cyan), 0.14f, 0.18f, 0.6f); Flash(fx.From, Of(fx, Cyan), 9f, 0.25f); break;
+                    case FxKind.Burst: Burst(fx.From, 40); Flash(fx.From, Of(fx, Spark), 9f, 0.4f); break;
                     case FxKind.Deploy: Burst(fx.From, 24); Flash(fx.From, Cyan, 6f, 0.5f); break;
                     case FxKind.Pickup: Burst(fx.From, 6); break;
                     case FxKind.Hurt: hurt = 0.4f; break;
@@ -502,7 +579,8 @@ namespace CoreZero
                 var p = sim.Projectiles[i];
                 shots[i].SetPosition(0, p.Position - p.Velocity.normalized * 0.9f);
                 shots[i].SetPosition(1, p.Position);
-                Draw.Tint(shots[i], p.Hostile ? Crimson : Cyan, 0f);
+                shots[i].widthMultiplier = p.Blast > 0f ? 0.3f : 0.07f;
+                Draw.Tint(shots[i], p.Hostile ? Crimson : p.Source != null ? Content.CoreColours[(int)p.Source.Core] : Cyan, 0f);
             }
         }
 
@@ -587,8 +665,8 @@ namespace CoreZero
             int n = 0;
             Dot(n++, Vector3.zero, Cyan, 0.014f);
             Dot(n++, head.position, White, 0.007f);
-            foreach (var e in sim.Enemies) Dot(n++, e.Position, Crimson, e.Kind == EnemyKind.Hijacker ? 0.012f : 0.005f);
-            foreach (var t in sim.Turrets) Dot(n++, sim.Position(t), t.Disabled || t.Health < 50f ? new Color(1f, 1f, 0.1f) : Cyan, 0.005f);
+            foreach (var e in sim.Enemies) if (!e.Cloaked && n < blips.Length - 40) Dot(n++, e.Position, Crimson, e.Kind == EnemyKind.Hijacker ? 0.012f : 0.005f);
+            foreach (var t in sim.Turrets) Dot(n++, sim.Position(t), t.Disabled || t.Health < sim.MaxHealth(t) * 0.5f ? new Color(1f, 1f, 0.1f) : Cyan, 0.005f);
             foreach (var cell in defense.cells) if (cell.gameObject.activeSelf) Dot(n++, cell.transform.position, Gold, 0.005f);
             foreach (var b in sim.Breaches) Dot(n++, b * Balance.ShellRadius, new Color(1f, 0.1f, 0.2f, 0.6f), 0.01f);
             dots.SetParticles(blips, Mathf.Min(n, blips.Length));
@@ -613,6 +691,7 @@ namespace CoreZero
                 _ => "CORE LOST",
             };
             status.text = line;
+            nextPanel.gameObject.SetActive(sim.Phase == Phase.Briefing || sim.Phase == Phase.Draft || sim.Phase == Phase.Intermission);
             incoming.text = sim.Phase switch
             {
                 Phase.Briefing or Phase.Draft => Incoming(sim.Wave),
@@ -623,13 +702,18 @@ namespace CoreZero
             coreText.text = now.Item5 + "%";
         }
 
-        static string Incoming(int wave)
+        string Incoming(int wave)
         {
-            var counts = Balance.WaveTable[wave - 1];
-            string text = "NEXT";
+            var counts = new Dictionary<string, int>();
+            foreach (var s in sim.Composition(wave))
+            {
+                string name = Content.Name(s.Kind, s.Trait);
+                counts.TryGetValue(name, out int n);
+                counts[name] = n + 1;
+            }
+            string text = $"WAVE {wave}";
             int shown = 0;
-            for (int i = 0; i < counts.Length; i++)
-                if (counts[i] > 0) text += (shown++ == 3 ? "\n" : "  ") + $"{counts[i]} {EnemyNames[i]}";
+            foreach (var pair in counts) text += (shown++ % 2 == 0 ? "\n" : "   ") + $"{pair.Value} {pair.Key}";
             return text;
         }
 
@@ -643,13 +727,19 @@ namespace CoreZero
             palette.SetPositionAndRotation(leftHand.position, Quaternion.LookRotation(flat.sqrMagnitude > 0.001f ? flat : Vector3.forward));
             for (int k = 0; k < PaletteSlots.Length; k++)
                 PaletteSlots[k].localScale = Vector3.one * Ui.Back((paletteAge - k * 0.04f) * 5f); // fan out
-            var now = (sim.Flux, sim.Mods.Count);
+            for (int i = 0; i < PaletteOrbs.Length; i++)
+                PaletteOrbs[i].localScale = Vector3.one * (i == (int)defense.SelectedCore ? 1.35f : 0.85f);
+            var now = (sim.Flux, sim.Mods.Count, defense.SelectedCore);
             if (now.Equals(shownPalette)) return;
             shownPalette = now;
+            var core = defense.SelectedCore;
+            coreLabel.text = $"{Content.CoreNames[(int)core]} CORE: {Content.CoreText[(int)core]}";
+            coreLabel.color = Content.CoreColours[(int)core];
             for (int k = 0; k < slotCosts.Length; k++)
             {
-                bool affordable = sim.Flux >= sim.Cost((TurretKind)k);
-                slotCosts[k].text = "FLUX : " + sim.Cost((TurretKind)k);
+                int cost = sim.Cost((TurretKind)k, core);
+                bool affordable = sim.Flux >= cost;
+                slotCosts[k].text = "FLUX : " + cost;
                 slotCosts[k].color = affordable ? Ui.Note : Ui.Red;
                 Ui.Paint(slotCards[k], affordable ? Color.white : new Color(0.25f, 0.25f, 0.25f));
             }
@@ -671,10 +761,13 @@ namespace CoreZero
                 cardAge = 0f;
                 for (int i = 0; i < 3; i++)
                 {
-                    int mod = (int)sim.Offer[i];
-                    cardArt[i].sharedMaterial = Ui.CardMaterial("mod" + mod);
-                    cardName[i].text = ModNames[mod];
-                    cardText[i].text = Balance.ModText[mod];
+                    var upgrade = Content.Upgrades[sim.Offer[i]];
+                    string art = upgrade.Frame >= 0 ? TurretArt[upgrade.Frame]
+                        : upgrade.Core >= 0 ? "mod0" : StationArt[upgrade.Boost - Boost.ChainCell];
+                    cardArt[i].sharedMaterial = Ui.CardMaterial(art);
+                    Ui.Paint(cardArt[i].GetComponent<MeshFilter>().sharedMesh, upgrade.Core >= 0 ? Content.CoreColours[upgrade.Core] : Color.white);
+                    cardName[i].text = upgrade.Name.ToUpperInvariant();
+                    cardText[i].text = upgrade.Text;
                 }
             }
             cardAge += dt;

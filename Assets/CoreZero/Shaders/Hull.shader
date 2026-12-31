@@ -25,6 +25,7 @@ Shader "CoreZero/Hull"
             TEXTURECUBE(_Env); SAMPLER(sampler_Env);
             CBUFFER_START(UnityPerMaterial)
                 float _EnvStrength;
+                float4 _Tint; // per unit: recolours the lit parts (tower core, enemy trait)
             CBUFFER_END
             float _Alarm;
 
@@ -55,6 +56,7 @@ Shader "CoreZero/Hull"
                 o.color = input.color;
                 o.surface = input.surface;
                 o.emission = input.emission;
+                if (_Tint.a > 0.0) o.emission.rgb = _Tint.rgb * max(input.emission.r, max(input.emission.g, input.emission.b));
                 return o;
             }
 

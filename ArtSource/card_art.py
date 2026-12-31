@@ -171,6 +171,9 @@ for name, args in {
     # turrets, then the eight mods in enum order
     "repeater": ("Repeater", CYAN, AMBER, BLUE), "arcpylon": ("ArcPylon", VIOLET, CYAN, VIOLET), "raillance": ("RailLance", CYAN, AMBER, BLUE),
     "aegis": ("Aegis", CYAN, BLUE, (0.05, 0.5, 0.6)), "siphon": ("Siphon", GREEN, CYAN, (0.05, 0.4, 0.3)),
+    "mortar": ("Mortar", CYAN, AMBER, BLUE), "laser": ("Laser", CYAN, BLUE, (0.05, 0.5, 0.6)), "missile": ("Missile", CYAN, AMBER, BLUE),
+    "flak": ("Flak", AMBER, CYAN, (0.14, 0.3, 0.36)), "minelayer": ("MineLayer", GREEN, CYAN, (0.05, 0.4, 0.3)),
+    "pulse": ("Pulse", VIOLET, CYAN, VIOLET), "dronebay": ("DroneBay", CYAN, BLUE, BLUE),
     "mod0": ("EnergyCell", CYAN, VIOLET, VIOLET), "mod1": ("Repeater", AMBER, PINK, (0.1, 0.3, 0.4)),
     "mod2": ("GloveRight", PINK, CYAN, (0.08, 0.28, 0.4), (0.55, -1.0, 0.5), (-20, 20, 70)), "mod3": ("Reactor", CYAN, BLUE, BLUE, (0.55, -1.0, -0.22), (8, -10, 30), 0.35),
     "mod4": ("RailLance", RED, AMBER, (0.12, 0.26, 0.34), (0.3, -1.0, 0.4), (10, -20, 80)), "mod5": ("Swarmer", AMBER, CYAN, (0.14, 0.3, 0.36), (0.3, -1.0, 0.6)),

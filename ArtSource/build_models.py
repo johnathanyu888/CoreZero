@@ -799,6 +799,264 @@ def bake_ao(scene, rays=20, reach=0.7):
                 colours.data[li].color = (a, a, a, 1)
 
 
+# ---- Expansion units. Turret silhouettes after the CGTrader sci-fi turret collection sheet, enemies
+# ---- after its combat drone pack (see REFERENCES.md): shapes only, our own geometry.
+
+def turret_rig(name, scene, mats, sides=28):
+    """Shared plinth, yoke and pivots of the aimed frames; returns (yaw root, pivot height, pitch part)."""
+    base = Part()
+    base.cyl(0.46, 0.20, (0, 0, 0.10), "Slate", seg=sides, bevel=0.02)
+    base.cyl(0.30, 0.20, (0, 0, 0.30), "White", seg=sides, bevel=0.02)
+    base.torus(0.40, 0.022, (0, 0, 0.205), "Cyan", seg=40, sides=5)
+    broot = base.object(name, scene, mats)
+    yaw = Part()
+    yaw.box((0.60, 0.34, 0.08), (0, 0.04, 0.42), "Slate")
+    for x in (-0.30, 0.30):
+        yaw.box((0.09, 0.28, 0.40), (x, 0.04, 0.60), "White", bevel=0.03)
+        yaw.cyl(0.07, 0.11, (x, 0.02, 0.72), "Alloy", (1, 0, 0))
+    return yaw.object("Yaw", scene, mats, broot, (0, 0, 0.42)), 0.72, Part()
+
+
+def mortar(scene, mats):
+    yroot, piv, g = turret_rig("Mortar", scene, mats, 8)
+    aim = Vector((0, -0.62, 0.78))
+    o = Vector((0, 0.08, piv))
+    g.cyl(0.21, 0.66, o + aim * 0.20, "White", aim, seg=20, bevel=0.02)
+    for d, r in ((0.02, 0.235), (0.46, 0.235)):
+        g.torus(r, 0.035, o + aim * d, "Slate", aim, seg=24)
+    g.cyl(0.15, 0.02, o + aim * 0.535, "Dark", aim, seg=20)
+    g.torus(0.16, 0.014, o + aim * 0.545, "Cyan", aim, seg=24, sides=5)
+    g.sphere(0.22, o - aim * 0.14, "Slate", sub=3)
+    for x in (-0.17, 0.17):
+        g.rod(o + Vector((x, 0.10, -0.02)), o + aim * 0.32 + Vector((x, 0.05, 0)), 0.03)
+    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
+
+
+def laser(scene, mats):
+    yroot, piv, g = turret_rig("Laser", scene, mats)
+    g.box((0.34, 0.44, 0.26), (0, 0.10, piv), "White", bevel=0.06)
+    g.cyl(0.10, 0.70, (0, -0.42, piv), "Alloy", (0, 1, 0), seg=16)
+    for k, y in enumerate((-0.30, -0.50, -0.70)):
+        g.torus(0.19 - k * 0.03, 0.028, (0, y, piv), "Slate", (0, 1, 0), seg=28)
+        g.torus(0.19 - k * 0.03, 0.008, (0, y - 0.03, piv), "Cyan", (0, 1, 0), seg=28, sides=4)
+    g.sphere(0.075, (0, -0.80, piv), "Cyan", sub=2, scale=(1, 0.7, 1))
+    for x in (-0.22, 0.22):
+        g.cyl(0.075, 0.38, (x, 0.18, piv + 0.04), "Dark", (0, 1, 0), seg=14, bevel=0.012)
+        g.torus(0.077, 0.01, (x, 0.12, piv + 0.04), "Cyan", (0, 1, 0), seg=16, sides=4)
+    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
+
+
+def missile(scene, mats):
+    yroot, piv, g = turret_rig("Missile", scene, mats)
+    g.cyl(0.09, 0.52, (0, 0.04, piv), "Alloy", (1, 0, 0))
+    for x in (-0.36, 0.36):
+        g.box((0.30, 0.62, 0.36), (x, -0.04, piv + 0.12), "White", bevel=0.035)
+        g.box((0.31, 0.10, 0.37), (x, 0.16, piv + 0.12), "Slate", bevel=0.01)
+        for cx in (-0.065, 0.065):
+            for cz in (0.035, 0.175):
+                g.cyl(0.052, 0.05, (x + cx, -0.355, piv + cz), "Dark", (0, 1, 0), seg=14)
+                g.sphere(0.034, (x + cx, -0.365, piv + cz), "Cyan", sub=1)
+    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
+
+
+def flak(scene, mats):
+    yroot, piv, g = turret_rig("Flak", scene, mats)
+    g.box((0.42, 0.34, 0.34), (0, 0.06, piv), "Slate", bevel=0.05)
+    for x in (-0.11, 0.11):
+        for z in (-0.10, 0.10):
+            g.cyl(0.062, 0.42, (x, -0.28, piv + z), "Alloy", (0, 1, 0), seg=14)
+            g.cyl(0.092, 0.11, (x, -0.52, piv + z), "Dark", (0, 1, 0), r2=0.066, seg=14)
+            g.torus(0.092, 0.012, (x, -0.575, piv + z), "Cyan", (0, 1, 0), seg=18, sides=4)
+    for x in (-0.30, 0.30):
+        g.cyl(0.17, 0.12, (x * 0.95, 0.10, piv - 0.02), "White", (1, 0, 0), seg=20, bevel=0.015)
+    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
+
+
+def mine_layer(scene, mats):
+    p = Part()
+    p.cyl(0.46, 0.16, (0, 0, 0.08), "Slate", seg=6, bevel=0.02)
+    p.cyl(0.30, 0.34, (0, 0, 0.33), "White", seg=6, bevel=0.03)
+    p.cyl(0.34, 0.10, (0, 0, 0.55), "Slate", seg=6, bevel=0.015)
+    p.cyl(0.18, 0.26, (0, 0, 0.72), "Alloy", r2=0.10, seg=18)
+    p.sphere(0.10, (0, 0, 0.92), "Cyan", sub=2)
+    for i in range(6):
+        a = TAU * i / 6 + TAU / 12
+        c = Vector((0.33 * math.cos(a), 0.33 * math.sin(a), 0.70))
+        p.sphere(0.085, c, "Dark", sub=2)
+        p.torus(0.088, 0.012, c, "Cyan", seg=16, sides=4)
+        p.rod((c.x * 0.5, c.y * 0.5, 0.58), c, 0.018)
+    p.object("MineLayer", scene, mats)
+
+
+def pulse(scene, mats):
+    p = Part()
+    p.cyl(0.46, 0.18, (0, 0, 0.09), "Slate", seg=24, bevel=0.02)
+    p.cyl(0.10, 0.90, (0, 0, 0.62), "Dark", seg=14)
+    for i in range(5):
+        z, r = 0.30 + i * 0.16, 0.34 - i * 0.045
+        p.torus(r, 0.045, (0, 0, z), "Copper", seg=36)
+        p.torus(r + 0.046, 0.009, (0, 0, z), "Cyan", seg=36, sides=4)
+    p.sphere(0.17, (0, 0, 1.17), "Alloy", sub=3)
+    p.torus(0.172, 0.016, (0, 0, 1.17), "Cyan", seg=28, sides=5)
+    for i in range(3):
+        a = TAU * i / 3
+        p.path([(0.44 * math.cos(a), 0.44 * math.sin(a), 0.16), (0.46 * math.cos(a), 0.46 * math.sin(a), 0.60), (0.22 * math.cos(a), 0.22 * math.sin(a), 1.02)], 0.028, "White")
+    p.object("Pulse", scene, mats)
+
+
+def drone_bay(scene, mats):
+    p = Part()
+    p.cyl(0.46, 0.14, (0, 0, 0.07), "Slate", seg=6, bevel=0.02)
+    p.tube(0.34, 0.26, 0.34, (0, 0, 0.31), "White", seg=6)
+    p.cyl(0.26, 0.05, (0, 0, 0.20), "Dark", seg=6)
+    p.torus(0.20, 0.016, (0, 0, 0.235), "Cyan", seg=30, sides=4)
+    for i in range(3):  # open petals
+        a = TAU * i / 3
+        out = Vector((math.cos(a), math.sin(a), 0))
+        p.box((0.10, 0.34, 0.46), out * 0.45 + Vector((0, 0, 0.62)), "White", (0, 0, a), 0.04)
+        p.rod(out * 0.30 + Vector((0, 0, 0.44)), out * 0.45 + Vector((0, 0, 0.62)), 0.026)
+        p.box((0.115, 0.05, 0.36), out * 0.45 + Vector((0, 0, 0.62)), "Cyan", (0, 0, a), 0.004)
+    p.object("DroneBay", scene, mats)
+
+
+def drone_prop(scene, mats):
+    p = Part()
+    p.sphere(0.11, mat="White", sub=3, scale=(1, 1, 0.6))
+    p.sphere(0.045, (0, -0.10, 0), "Cyan", sub=2)
+    for s in (-1, 1):
+        p.rod((s * 0.08, 0, 0), (s * 0.19, 0, 0), 0.018, "Slate")
+        p.torus(0.075, 0.014, (s * 0.24, 0, 0), "Alloy", seg=20, sides=5)
+        p.torus(0.075, 0.006, (s * 0.24, 0, 0.012), "Cyan", seg=20, sides=4)
+    p.object("Drone", scene, mats)
+
+
+def mine_prop(scene, mats):
+    p = Part()
+    p.sphere(0.17, mat="Slate", sub=2)
+    p.torus(0.175, 0.018, mat="Cyan", seg=24, sides=4)
+    for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+        d = Vector(d)
+        p.cyl(0.028, 0.12, d * 0.20, "Alloy", d, r2=0.008, seg=8)
+    p.object("Mine", scene, mats)
+
+
+def core_band(scene, mats):
+    """Worn round a turret's plinth and tinted with its core colour."""
+    p = Part()
+    p.torus(0.50, 0.028, (0, 0, 0.05), "Cyan", seg=48, sides=6)
+    for i in range(4):
+        a = TAU * i / 4 + TAU / 8
+        p.sphere(0.055, (0.50 * math.cos(a), 0.50 * math.sin(a), 0.08), "Cyan", sub=1)
+    p.object("CoreBand", scene, mats)
+
+
+def dart(scene, mats):
+    p = Part()
+    p.cyl(0.11, 0.55, (0, -0.02, 0), "Slate", (0, -1, 0), r2=0.01, seg=6)
+    p.cyl(0.11, 0.16, (0, 0.33, 0), "Dark", (0, 1, 0), r2=0.07, seg=6)
+    p.sphere(0.06, (0, 0.43, 0), "Red", sub=2)
+    for s in (-1, 1):
+        p.box((0.34, 0.13, 0.018), (s * 0.20, 0.20, 0), "Alloy", (0, 0, -s * 0.6), 0.005)
+        p.box((0.05, 0.14, 0.022), (s * 0.34, 0.31, 0), "Red", (0, 0, -s * 0.6), 0.004)
+    p.box((0.014, 0.16, 0.20), (0, 0.22, 0.10), "Alloy", (-0.5, 0, 0), 0.004)
+    p.object("Dart", scene, mats)
+
+
+def splitter(scene, mats):
+    p = Part()
+    for i in range(3):
+        a = TAU * i / 3 + math.pi / 2
+        c = Vector((0.27 * math.cos(a), 0.27 * math.sin(a), 0))
+        p.sphere(0.34, c, "Slate", sub=3, scale=(1, 1, 0.85))
+        p.torus(0.345, 0.018, c, "Alloy", seg=32, sides=5)
+        p.sphere(0.075, c * 2.15, "Red", sub=2)
+    p.sphere(0.16, (0, 0, 0.26), "Red", sub=2)
+    p.torus(0.20, 0.03, (0, 0, 0.24), "Dark", seg=24)
+    p.object("Splitter", scene, mats)
+
+
+def carrier(scene, mats):
+    p = Part()
+    p.box((0.95, 1.70, 0.42), mat="Slate", bevel=0.16)
+    p.box((0.60, 1.20, 0.20), (0, 0.10, 0.27), "Dark", bevel=0.06)
+    p.box((0.50, 0.30, 0.24), (0, -0.62, 0.22), "Alloy", bevel=0.07)
+    p.box((0.36, 0.02, 0.07), (0, -0.78, 0.24), "Red")
+    for s in (-1, 1):
+        for y in (-0.45, 0.50):
+            c = Vector((s * 0.86, y, 0.04))
+            p.rod((s * 0.45, y, 0), c, 0.06, "Alloy")
+            p.torus(0.30, 0.05, c, "Dark", seg=32)
+            p.torus(0.30, 0.012, c + Vector((0, 0, 0.055)), "Red", seg=32, sides=4)
+            for k in range(3):
+                p.box((0.54, 0.05, 0.012), c, "Alloy", (0, 0, TAU * k / 6), 0.003)
+        for y in (-0.20, 0.20, 0.60):
+            p.box((0.03, 0.24, 0.14), (s * 0.48, y, -0.04), "Red", bevel=0.006)
+    p.object("Carrier", scene, mats)
+
+
+def mender(scene, mats):
+    p = Part()
+    p.sphere(0.20, mat="White", sub=3)
+    p.sphere(0.08, (0, -0.19, 0), "Red", sub=2)
+    p.torus(0.42, 0.045, (0, 0, 0), "Alloy", seg=40)
+    p.torus(0.42, 0.014, (0, 0, 0.05), "Red", seg=40, sides=4)
+    for i in range(4):
+        a = TAU * i / 4
+        d = Vector((math.cos(a), math.sin(a), 0))
+        p.rod(d * 0.18, d * 0.42, 0.03, "Slate")
+        p.path([tuple(d * 0.46), tuple(d * 0.56 + Vector((0, 0, 0.16))), tuple(d * 0.44 + Vector((0, 0, 0.28)))], 0.024, "White")
+        p.sphere(0.04, d * 0.44 + Vector((0, 0, 0.28)), "Red", sub=1)
+    p.box((0.05, 0.16, 0.02), (0, 0, 0.205), "Red", bevel=0.004)
+    p.box((0.16, 0.05, 0.02), (0, 0, 0.205), "Red", bevel=0.004)
+    p.object("Mender", scene, mats)
+
+
+def bomber(scene, mats):
+    p = Part()
+    p.sphere(0.30, mat="Dark", sub=3)
+    p.torus(0.30, 0.03, mat="Alloy", seg=32)
+    spikes = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+    spikes += [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+    for d in spikes:
+        d = Vector(d).normalized()
+        long = 0.34 if abs(d.x) + abs(d.y) + abs(d.z) < 1.1 else 0.22
+        p.cyl(0.085, long, d * (0.28 + long / 2), "Alloy", d, r2=0.008, seg=6)
+        p.torus(0.085, 0.016, d * 0.31, "Red", d, seg=14, sides=4)
+    p.sphere(0.11, (0, -0.27, 0), "Red", sub=2)
+    p.object("Bomber", scene, mats)
+
+
+def warden(scene, mats):
+    p = Part()
+    p.sphere(0.36, mat="White", sub=4)
+    p.torus(0.17, 0.05, (0, -0.33, 0), "Slate", (0, 1, 0), seg=28)
+    p.sphere(0.115, (0, -0.33, 0), "Red", sub=3)
+    p.torus(0.365, 0.022, mat="Dark", seg=40)
+    for i in range(3):  # floating shield plates
+        a = TAU * i / 3 + math.pi / 2
+        d = Vector((math.cos(a), 0, math.sin(a)))
+        rot = Matrix.Rotation(-a, 4, "Y")
+        p.box((0.20, 0.34, 0.50), matrix=Matrix.Translation(d * 0.70) @ rot, mat="Slate", bevel=0.07)
+        p.box((0.02, 0.20, 0.30), matrix=Matrix.Translation(d * 0.81) @ rot, mat="Red", bevel=0.004)
+        p.rod(d * 0.34, d * 0.60, 0.022, "Alloy")
+    p.object("Warden", scene, mats)
+
+
+def phantom(scene, mats):
+    p = Part()
+    p.sphere(0.20, mat="Dark", sub=3, scale=(0.8, 1.4, 0.45))
+    for s in (-1, 1):
+        pts = [(s * 0.12, -0.06, 0), (s * 0.40, 0.02, 0.02), (s * 0.62, 0.22, 0.04), (s * 0.70, 0.48, 0.05)]
+        for k in range(3):
+            a, b = Vector(pts[k]), Vector(pts[k + 1])
+            d = b - a
+            p.box((d.length * 1.15, 0.24 - k * 0.07, 0.03 - k * 0.006), matrix=Matrix.Translation((a + b) / 2) @ Matrix.Rotation(math.atan2(d.y, d.x), 4, "Z"), mat="Slate", bevel=0.008)
+        p.path(pts, 0.012, "Red", seg=5)
+        p.sphere(0.035, (s * 0.07, -0.22, 0.05), "Red", sub=1)
+    p.path([(0, 0.24, 0), (0, 0.55, -0.02), (0, 0.80, 0.02)], 0.022, "Alloy", seg=6)
+    p.object("Phantom", scene, mats)
+
+
 def build():
     scene = clean()
     mats = make_materials()
@@ -806,7 +1064,9 @@ def build():
     for radius, name in ((10, "RingInner"), (18, "RingMid"), (22, "RingOuter")):
         ring(scene, mats, radius, name)
     for fn in (reactor, hardpoint, repeater, arc_pylon, rail_lance, aegis, siphon, seed_pod, energy_cell, flux,
-               swarmer, leech, breacher, disruptor, hijacker, lever, handrail):
+               swarmer, leech, breacher, disruptor, hijacker, lever, handrail,
+               mortar, laser, missile, flak, mine_layer, pulse, drone_bay, drone_prop, mine_prop, core_band,
+               dart, splitter, carrier, mender, bomber, warden, phantom):
         fn(scene, mats)
     glove(scene, mats, 1, "GloveRight")
     glove(scene, mats, -1, "GloveLeft")

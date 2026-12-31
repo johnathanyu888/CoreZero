@@ -19,6 +19,8 @@ namespace CoreZero
         public float Amplified { get; private set; }
         public bool PaletteOpen { get; private set; }
         public Transform[] PaletteSlots { get; private set; }
+        Transform[] paletteOrbs;
+        public Core SelectedCore { get; private set; }
 
         readonly Vector3[] previous = new Vector3[2];
         readonly VelocityBuffer[] motion = { new VelocityBuffer(), new VelocityBuffer() };
@@ -52,6 +54,7 @@ namespace CoreZero
             Sim = new Sim(rings, seed != 0 ? seed : System.Environment.TickCount);
             view.Initialise(this);
             PaletteSlots = view.PaletteSlots;
+            paletteOrbs = view.PaletteOrbs;
             Menu = new Menu(this, view.glow);
         }
 
@@ -109,7 +112,7 @@ namespace CoreZero
             var damaged = DamagedTurretAlong(world, forward);
             if (damaged != null)
             {
-                Sim.RepairTurret(damaged, 30f * dt);
+                Sim.RepairTurret(damaged, 30f * (1f + 0.5f * Sim.Count(Boost.Repair)) * dt);
                 Sim.Events.Add(new Fx(FxKind.Tracer, world, Sim.Position(damaged)));
             }
             else if (fireCooldown[i] <= 0f)
@@ -127,12 +130,16 @@ namespace CoreZero
                 if (card >= 0) { view.CardPicked(card); Sim.ChooseMod(card); return true; }
             }
             if (i == 1 && PaletteOpen)
-                for (int k = 0; k < PaletteSlots.Length; k++)
-                    if (Vector3.Distance(world, PaletteSlots[k].position) < 0.09f)
-                    {
-                        handPod[i] = Sim.TakePod((TurretKind)k, world);
-                        return true;
-                    }
+            {
+                int orb = Nearest(paletteOrbs, world, 0.032f);
+                if (orb >= 0) { SelectedCore = (Core)orb; return true; }
+                int slot = Nearest(PaletteSlots, world, 0.07f);
+                if (slot >= 0)
+                {
+                    handPod[i] = Sim.TakePod((TurretKind)slot, world, SelectedCore);
+                    return true;
+                }
+            }
             foreach (var enemy in Sim.Enemies)
                 if (enemy.Clamped != null && Vector3.Distance(world, enemy.Position) < 0.6f)
                 {
@@ -157,6 +164,17 @@ namespace CoreZero
             return false;
         }
 
+        static int Nearest(Transform[] items, Vector3 world, float reach)
+        {
+            int best = -1;
+            for (int i = 0; i < items.Length; i++)
+            {
+                float d = Vector3.Distance(world, items[i].position);
+                if (d < reach) { reach = d; best = i; }
+            }
+            return best;
+        }
+
         bool OverPalette(Vector3 world)
         {
             if (!PaletteOpen) return false;
@@ -178,7 +196,7 @@ namespace CoreZero
             foreach (var t in Sim.Turrets)
             {
                 Vector3 to = Sim.Position(t) - from;
-                if (t.Health < Balance.MaxHealth(t.Kind, t.Level) && to.magnitude < 4f && Vector3.Angle(to, direction) < 14f)
+                if (t.Health < Sim.MaxHealth(t) && to.magnitude < 4f && Vector3.Angle(to, direction) < 14f)
                     return t;
             }
             return null;
@@ -237,7 +255,7 @@ namespace CoreZero
             var surface = player.GrabbedSurface;
             bool launched = lastSurface != null && surface == null && lastSurface.shape == Surface.Shape.Ring;
             bool boosted = player.BoostReadyIn > lastBoost;
-            if ((launched || boosted) && Sim.Has(Mod.LaunchPower)) Amplified = 2f;
+            if ((launched || boosted) && Sim.Has(Boost.LaunchPower)) Amplified = 2f;
             lastSurface = surface;
             lastBoost = player.BoostReadyIn;
 

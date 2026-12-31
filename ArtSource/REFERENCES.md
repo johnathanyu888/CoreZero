@@ -78,3 +78,14 @@ One palette everywhere: gunmetal panels, steel-blue beams, white strip lights, o
 Wall: cube-sphere of panel modules (hatch, shelving, braced bay, pipe run, light strips, labelled panel) with beams on the cube edges.
 Reactor: gridded teal column between dark slabs, four pylons, one thin ring, mirrored plinths with amber lights.
 There are no coloured sides or ends. This replaces the earlier Echo Arena wall traits. No game art, logos or names are used.
+
+## Expansion units (towers and enemies)
+
+Shapes only; every model is our own geometry, in the station palette.
+
+- Turrets: the preview sheet of CGTrader "Tower Defence Sci-Fi Turrets Collection"
+  (https://www.cgtrader.com/3d-model-packs/tower-defence-sci-fi-turrets-collection): octagonal
+  plinths, squat mortar tubes, boxed missile racks, clustered flak barrels, coil spires.
+- Enemies: the preview of CGTrader "Sci-Fi Combat Drones Pack"
+  (https://www.cgtrader.com/3d-models/space/other/sci-fi-combat-drones-pack): four-rotor hulls,
+  spiked star, eye sphere, swept darts.

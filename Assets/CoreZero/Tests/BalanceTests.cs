@@ -11,16 +11,15 @@ namespace CoreZero.Tests
         [Test, Explicit]
         public void BalanceReport()
         {
-            var plans = new (string name, TurretKind[] order, bool upgrade)[]
-            {
-                ("mixed", Mixed, true), ("repeater", new[] { TurretKind.Repeater }, true), ("arc", new[] { TurretKind.Arc }, true),
-                ("rail", new[] { TurretKind.Rail }, true), ("noupgrade", Mixed, false),
-            };
+            var plans = System.Enum.GetValues(typeof(TurretKind)).Cast<TurretKind>()
+                .Select(k => (name: k.ToString(), order: new[] { k }, upgrade: true)).ToList();
+            plans.Insert(0, ("mixed", Mixed, true));
+            plans.Add(("noupgrade", Mixed, false));
             var report = new StringBuilder();
             foreach (var plan in plans)
             {
                 report.Append(plan.name);
-                for (int seed = 1; seed <= 5; seed++)
+                for (int seed = 1; seed <= 3; seed++)
                 {
                     var sim = NewSim(seed);
                     var health = new System.Collections.Generic.Dictionary<Turret, float>();
@@ -46,6 +45,7 @@ namespace CoreZero.Tests
                     TearDown();
                 }
                 report.AppendLine();
+                System.IO.File.WriteAllText("Logs/balance.txt", report.ToString());
             }
             System.IO.File.WriteAllText("Logs/balance.txt", report.ToString());
         }

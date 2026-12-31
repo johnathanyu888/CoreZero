@@ -177,8 +177,12 @@ namespace CoreZero.EditorTools
             var match = new GameObject("Match").AddComponent<Match>();
             var view = new GameObject("View").AddComponent<DefenseView>();
             var defense = match.gameObject.AddComponent<Defense>();
-            view.turretModels = new[] { "Repeater", "ArcPylon", "RailLance", "Aegis", "Siphon" }.Select(Template).ToArray();
-            view.enemyModels = new[] { "Swarmer", "Leech", "Breacher", "Disruptor", "Hijacker" }.Select(Template).ToArray();
+            // In TurretKind and EnemyKind order.
+            view.turretModels = new[] { "Repeater", "ArcPylon", "RailLance", "Aegis", "Siphon", "Mortar", "Laser", "Missile", "Flak", "MineLayer", "Pulse", "DroneBay" }.Select(Template).ToArray();
+            view.bandModel = Template("CoreBand");
+            view.droneModel = Template("Drone");
+            view.mineModel = Template("Mine");
+            view.enemyModels = new[] { "Swarmer", "Leech", "Breacher", "Disruptor", "Hijacker", "Dart", "Splitter", "Carrier", "Mender", "Bomber", "Warden", "Phantom" }.Select(Template).ToArray();
             view.fluxModel = Template("Flux");
             view.podModel = Template("SeedPod");
             view.levers = levers;

@@ -43,7 +43,8 @@ namespace CoreZero.Tests
         }
 
         static readonly TurretKind[] Mixed =
-            { TurretKind.Repeater, TurretKind.Repeater, TurretKind.Arc, TurretKind.Rail, TurretKind.Siphon, TurretKind.Aegis };
+            { TurretKind.Repeater, TurretKind.Mortar, TurretKind.Arc, TurretKind.Rail, TurretKind.Siphon, TurretKind.Aegis,
+              TurretKind.Laser, TurretKind.Missile, TurretKind.Flak, TurretKind.Mine, TurretKind.Pulse, TurretKind.Drone };
 
         static Sim Play(int seed, bool build, bool upgrade = true)
         {
@@ -140,15 +141,15 @@ namespace CoreZero.Tests
         }
 
         [Test]
-        public void BreacherShieldBlocksFrontOnly()
+        public void BreacherPlateSoaksFrontalShots()
         {
             var sim = NewSim();
             var e = sim.Spawn(EnemyKind.Breacher, new Vector3(0f, 0f, 20f));
             float full = e.Health;
             sim.DamageEnemy(e, 10f, new Vector3(0f, 0f, 10f));
-            Assert.AreEqual(full, e.Health);
+            Assert.AreEqual(full - 10f * Balance.PlateLeak, e.Health);
             sim.DamageEnemy(e, 10f, new Vector3(0f, 0f, 27f));
-            Assert.AreEqual(full - 10f, e.Health);
+            Assert.AreEqual(full - 10f * (1f + Balance.PlateLeak), e.Health);
         }
 
         [Test]
@@ -315,7 +316,7 @@ namespace CoreZero.Tests
             Run(sim, 1f);
             var moved = sim.Turrets.Single();
             Assert.AreEqual(2, moved.Level);
-            Assert.That(moved.Health / Balance.MaxHealth(moved.Kind, 2), Is.EqualTo(0.5f).Within(0.01f));
+            Assert.That(moved.Health / sim.MaxHealth(moved.Kind, 2), Is.EqualTo(0.5f).Within(0.01f));
             int flux = sim.Flux;
             sim.Scrap(sim.Recall(moved, Vector3.zero));
             Assert.AreEqual(flux + 56, sim.Flux);
@@ -386,6 +387,98 @@ namespace CoreZero.Tests
         {
             float health = Balance.Enemies[(int)EnemyKind.Swarmer].Health * Balance.HealthScale(Balance.Waves);
             Assert.LessOrEqual(health / (Balance.BoltDamage * Balance.PlayerScale(Balance.Waves)), 6f);
+        }
+
+        [Test]
+        public void TheExpansionHasAHundredOfEach()
+        {
+            var towers = new System.Collections.Generic.HashSet<string>();
+            var enemies = new System.Collections.Generic.HashSet<string>();
+            foreach (TurretKind frame in System.Enum.GetValues(typeof(TurretKind)))
+                foreach (Core core in System.Enum.GetValues(typeof(Core))) towers.Add(Content.Name(frame, core));
+            foreach (EnemyKind body in System.Enum.GetValues(typeof(EnemyKind)))
+                foreach (Trait trait in System.Enum.GetValues(typeof(Trait))) enemies.Add(Content.Name(body, trait));
+            Assert.AreEqual(108, towers.Count);
+            Assert.AreEqual(108, enemies.Count);
+            Assert.AreEqual(111, Content.Upgrades.Select(u => u.Name).Distinct().Count());
+            for (int i = 0; i < Content.Upgrades.Length; i++) Assert.AreEqual(i, Content.Upgrades[i].Id);
+            Assert.AreEqual(Content.Upgrades[Content.Id(Boost.Signature, TurretKind.Drone)].Frame, (int)TurretKind.Drone);
+            Assert.AreEqual(Content.Upgrades[Content.Id(Boost.Duration, Core.Void)].Core, (int)Core.Void);
+            Assert.AreEqual(Content.Upgrades[Content.Id(Boost.Resale)].Boost, Boost.Resale);
+        }
+
+        [Test]
+        public void EveryTowerHurtsWhatComesClose()
+        {
+            foreach (TurretKind frame in System.Enum.GetValues(typeof(TurretKind)))
+                foreach (Core core in System.Enum.GetValues(typeof(Core)))
+                {
+                    var sim = NewSim();
+                    sim.Take(Content.Id(Boost.CoreArmour));
+                    var turret = sim.PlaceTurret(frame, 0, 0, core);
+                    Vector3 muzzle = sim.Position(turret), outward = muzzle.normalized;
+                    var bait = Enumerable.Range(0, 3).Select(i => sim.Spawn(EnemyKind.Warden, muzzle + outward * (2.5f + i))).ToArray();
+                    float before = bait.Sum(e => e.Health);
+                    Run(sim, 6f);
+                    Assert.Less(bait.Sum(e => Mathf.Max(0f, e.Health)), before, Content.Name(frame, core));
+                    TearDown();
+                }
+        }
+
+        [Test]
+        public void EveryEnemyComesAndCanBeKilled()
+        {
+            foreach (EnemyKind body in System.Enum.GetValues(typeof(EnemyKind)))
+                foreach (Trait trait in System.Enum.GetValues(typeof(Trait)))
+                {
+                    var sim = NewSim();
+                    var enemy = sim.Spawn(body, new Vector3(0f, 15f, 0f), trait);
+                    Run(sim, 0.5f);
+                    sim.DamageEnemy(enemy, 1e7f, Vector3.zero, piercing: true);
+                    Assert.IsTrue(enemy.Dead, Content.Name(body, trait));
+                    TearDown();
+                }
+        }
+
+        [Test]
+        public void EveryUpgradeIsTakenAndStatsFollow()
+        {
+            var sim = NewSim();
+            var turret = sim.PlaceTurret(TurretKind.Repeater, 0);
+            float power = sim.Power(turret), reach = sim.Reach(turret), health = sim.MaxHealth(turret);
+            int cost = sim.Cost(TurretKind.Repeater);
+            foreach (var upgrade in Content.Upgrades)
+            {
+                sim.Take(upgrade.Id);
+                Assert.AreEqual(1, sim.Count(upgrade.Id), upgrade.Name);
+            }
+            Assert.Greater(sim.Power(turret), power);
+            Assert.Greater(sim.Reach(turret), reach);
+            Assert.Greater(sim.MaxHealth(turret), health);
+            Assert.Less(sim.Cost(TurretKind.Repeater), cost);
+            Assert.AreEqual(sim.MaxHealth(turret), turret.Health, 0.01f, "more armour, same damage share");
+        }
+
+        [Test]
+        public void ThePreviewIsWhatArrives()
+        {
+            for (int wave = 1; wave <= Balance.Waves; wave++)
+            {
+                var list = Content.Wave(7, wave);
+                CollectionAssert.AreEqual(list, Content.Wave(7, wave));
+                Assert.LessOrEqual(list.Select(s => s.Kind).Distinct().Count(), 5, "wave " + wave);
+                foreach (var s in list) Assert.LessOrEqual(Content.BodyWave[(int)s.Kind], Mathf.Max(wave, s.Kind == EnemyKind.Hijacker ? 5 : 1));
+            }
+            var sim = NewSim(7);
+            var expected = sim.Composition(1);
+            var seen = new System.Collections.Generic.HashSet<Enemy>();
+            sim.ReadyUp();
+            for (int i = 0; i < 2000 && seen.Count < expected.Count; i++)
+            {
+                Run(sim, 0.1f);
+                foreach (var e in sim.Enemies) seen.Add(e);
+            }
+            CollectionAssert.AreEquivalent(expected.Select(s => (s.Kind, s.Trait)), seen.Select(e => (e.Kind, e.Trait)));
         }
 
         [Test]
