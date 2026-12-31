@@ -46,9 +46,10 @@ namespace CoreZero
         float waveAge = 99f, cardAge, cardExit, paletteAge;
         int pickedCard;
         bool warned;
-        static readonly int FxPositions = Shader.PropertyToID("_FxPos"), FxColours = Shader.PropertyToID("_FxColor");
-        readonly Vector4[] lightAt = new Vector4[4], lightColour = new Vector4[4], lightShown = new Vector4[4];
-        readonly float[] lightLife = new float[4];
+        static readonly int FxPositions = Shader.PropertyToID("_FxPos"), FxColours = Shader.PropertyToID("_FxColor"), Alarm = Shader.PropertyToID("_Alarm");
+        const int LightCount = 8; // matches Hull.shader
+        readonly Vector4[] lightAt = new Vector4[LightCount], lightColour = new Vector4[LightCount], lightShown = new Vector4[LightCount];
+        readonly float[] lightLife = new float[LightCount];
         ParticleSystem halo;
         readonly ParticleSystem.Particle[] haloParticle = new ParticleSystem.Particle[1];
         readonly float[] leverAngle = new float[3];
@@ -234,8 +235,15 @@ namespace CoreZero
 
         void Flash(Vector3 at, Color colour, float reach, float seconds)
         {
+            // A free slot, else the faintest light, and never to make room for a smaller one.
             int slot = 0;
-            for (int i = 1; i < 4; i++) if (lightLife[i] < lightLife[slot]) slot = i;
+            float weakest = float.MaxValue;
+            for (int i = 0; i < LightCount; i++)
+            {
+                float weight = lightLife[i] <= 0f ? 0f : lightAt[i].w * lightLife[i];
+                if (weight < weakest) { weakest = weight; slot = i; }
+            }
+            if (weakest > reach * seconds) return;
             lightAt[slot] = new Vector4(at.x, at.y, at.z, reach);
             lightColour[slot] = (Vector4)colour.linear;
             lightLife[slot] = seconds;
@@ -243,7 +251,7 @@ namespace CoreZero
 
         void Lights(float dt)
         {
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < LightCount; i++)
             {
                 lightLife[i] = Mathf.Max(0f, lightLife[i] - dt);
                 lightShown[i] = lightColour[i] * (lightLife[i] * 12f > 3f ? 3f : lightLife[i] * 12f);
@@ -537,6 +545,7 @@ namespace CoreZero
             if (health <= 0.3f) colour *= 0.7f + 0.5f * Mathf.Abs(Mathf.Sin(sim.Time * 4f));
             if (hurt > 0f) colour = Color.Lerp(colour, Crimson, hurt * 2f);
             Shader.SetGlobalColor(CoreColour, colour * 0.9f);
+            Shader.SetGlobalFloat(Alarm, Mathf.Max(health <= 0.3f ? 1f : 0f, hurt > 0f ? 0.7f : 0f));
             Halo(colour);
         }
 

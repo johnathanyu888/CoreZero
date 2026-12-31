@@ -37,8 +37,15 @@ namespace CoreZero.EditorTools
             AssetDatabase.DeleteAsset(Meshes); // fully regenerated below
             AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<BakedMeshes>(), Meshes);
             baked.Clear();
+            var maps = SurfaceMaps.Build();
             hull = Material("Hull", "CoreZero/Hull");
             var gloves = Material("Gloves", "CoreZero/Hull");
+            foreach (var material in new[] { hull, gloves })
+            {
+                material.SetTexture("_Maps", maps);
+                material.SetTexture("_Env", null);
+                material.SetFloat("_EnvStrength", 0f); // the reflection is baked from the scene below
+            }
             gloves.renderQueue = 4100;
             var soft = Material("Soft", "CoreZero/Glow");
             soft.SetFloat("_Round", 1f);
@@ -191,11 +198,43 @@ namespace CoreZero.EditorTools
             match.surfaces = new[] { shell, core }.Concat(rings).ToArray();
             match.cells = cells;
 
+            BuildReflection(new[] { hull, gloves }, core.gameObject, templates.gameObject);
             BuildBloom();
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             AssetDatabase.SaveAssets();
             Debug.Log("CoreZero arena rebuilt.");
+        }
+
+        /// <summary>
+        /// The station's lamps and plates, baked into a prefiltered cubemap the hull reflects. The reactor
+        /// stays out: the shader draws it live so it follows the alarm colour.
+        /// </summary>
+        static void BuildReflection(Material[] materials, GameObject core, GameObject templates)
+        {
+            const string path = Generated + "/Station.exr";
+            var probe = new GameObject("Probe").AddComponent<ReflectionProbe>();
+            probe.mode = ReflectionProbeMode.Custom;
+            probe.resolution = 128;
+            probe.size = Vector3.one * 100f;
+            probe.hdr = true;
+            probe.cullingMask = ~0;
+            core.SetActive(false);
+            var statics = Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None);
+            foreach (var renderer in statics) GameObjectUtility.SetStaticEditorFlags(renderer.gameObject, StaticEditorFlags.ReflectionProbeStatic);
+            AssetDatabase.DeleteAsset(path);
+            bool baked = Lightmapping.BakeReflectionProbe(probe, path);
+            foreach (var renderer in statics) GameObjectUtility.SetStaticEditorFlags(renderer.gameObject, 0);
+            core.SetActive(true);
+            Object.DestroyImmediate(probe.gameObject);
+            var cube = AssetDatabase.LoadAssetAtPath<Cubemap>(path);
+            if (!baked || cube == null) throw new System.InvalidOperationException("Reflection bake failed.");
+            foreach (var material in materials)
+            {
+                material.SetTexture("_Env", cube);
+                material.SetFloat("_EnvStrength", 1f);
+                EditorUtility.SetDirty(material);
+            }
         }
 
         static GameObject Model(string name, Transform parent)
@@ -239,7 +278,7 @@ namespace CoreZero.EditorTools
             var positions = new List<Vector3>();
             var normals = new List<Vector3>();
             var colours = new List<Color>();
-            var surfaces = new List<Vector2>();
+            var surfaces = new List<Vector3>(); // metallic, roughness, texture layer
             var emissions = new List<Vector4>();
             var triangles = new List<int>();
             foreach (var (filter, matrix) in parts)
@@ -250,7 +289,8 @@ namespace CoreZero.EditorTools
                 if (rebake) // already baked: copy straight through
                 {
                     var c = source.colors;
-                    var m = source.uv;
+                    var m = new List<Vector3>();
+                    source.GetUVs(0, m);
                     var e = new List<Vector4>();
                     source.GetUVs(1, e);
                     int offset = positions.Count;
@@ -283,7 +323,9 @@ namespace CoreZero.EditorTools
                             positions.Add(matrix.MultiplyPoint3x4(vertices[old]));
                             normals.Add(matrix.MultiplyVector(sourceNormals[old]).normalized);
                             colours.Add(new Color(colour.r, colour.g, colour.b, occlusion.Length > 0 ? occlusion[old].r : 1f));
-                            surfaces.Add(new Vector2(look.metallic, look.roughness));
+                            int layer = look.name == "Rubber" || look.name == "Dark" ? 3 : look.name == "Alloy" || look.name == "Gold" || look.name == "Copper" ? 1
+                                : look.name == "Plate2" ? 2 : 0;
+                            surfaces.Add(new Vector3(look.metallic, look.roughness, layer));
                             Vector4 glow = (Vector4)(colour * look.emission);
                             glow.w = reactor && look.name == "Cyan" ? 1f : 0f;
                             emissions.Add(glow);
