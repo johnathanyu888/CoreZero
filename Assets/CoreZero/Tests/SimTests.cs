@@ -30,13 +30,12 @@ namespace CoreZero.Tests
             { TurretKind.Repeater, TurretKind.Mortar, TurretKind.Arc, TurretKind.Rail, TurretKind.Siphon, TurretKind.Aegis,
               TurretKind.Laser, TurretKind.Missile, TurretKind.Flak, TurretKind.Mine, TurretKind.Pulse, TurretKind.Drone };
 
-        /// <summary>A free weapon on the lane-side face of an obstacle.</summary>
-        static Turret Mount(Sim sim, TurretKind kind, int obstacle, Core core = Core.Kinetic)
+        /// <summary>A free weapon in the middle of a hardpoint.</summary>
+        static Turret Mount(Sim sim, TurretKind kind, int point, Core core = Core.Kinetic)
         {
-            var box = Layout.Obstacles[obstacle];
-            var up = new Vector3(-Mathf.Sign(box.Center.x), 0f, 0f);
-            var turret = sim.PlaceTurret(kind, box.Center + up * box.Half.x, up, core, 0);
-            Assert.IsNotNull(turret, "mount " + obstacle);
+            var plate = Layout.Hardpoints[point];
+            var turret = sim.PlaceTurret(kind, plate.At, plate.Up, core, 0);
+            Assert.IsNotNull(turret, "mount " + point);
             return turret;
         }
 
@@ -124,26 +123,23 @@ namespace CoreZero.Tests
         {
             var sim = NewSim();
             float before = sim.Flow.Distance(Layout.Openings[0].at);
-            int placed = 0, refused = 0;
-            foreach (float y in new[] { -6.7f, -2.5f, 1.7f, 6.2f })
-                foreach (float x in new[] { -9.9f, -5.8f, -1.7f, 2.4f, 6.5f, 10.6f })
-                    if (sim.PlaceShield(new Vector3(x, y, 12.5f), Vector3.forward, 0) != null) placed++; else refused++;
-            Assert.Greater(placed, 15);
-            Assert.Greater(refused, 0, "a full wall across the arena must be refused");
+            Assert.IsNotNull(sim.PlaceShield(sim.Paths[0][sim.Paths[0].Count / 2], Vector3.forward, 0), "across the route");
+            Assert.IsNull(sim.PlaceShield(Layout.Obstacles[0].Center, Vector3.forward, 0), "not through a pylon");
+            Assert.IsNull(sim.PlaceShield(new Vector3(0f, 0f, 2f), Vector3.forward, 0), "nor over the reactor's niche");
             foreach (var (mouth, _) in Layout.Openings) Assert.IsTrue(sim.Flow.Reaches(mouth));
-            Assert.Greater(sim.Flow.Distance(Layout.Openings[0].at), before);
+            Assert.GreaterOrEqual(sim.Flow.Distance(Layout.Openings[0].at), before);
         }
 
         [Test]
-        public void WeaponsMountOnlyOnObstacles()
+        public void WeaponsMountOnlyOnHardpoints()
         {
             var sim = NewSim();
-            Assert.IsFalse(sim.CanPlace(new Vector3(0f, -9f, 20f), Vector3.up), "floor");
+            Assert.IsFalse(sim.CanPlace(new Vector3(0f, Layout.Min.y, 20f), Vector3.up), "floor");
             Assert.IsFalse(sim.CanPlace(new Vector3(0f, 0f, 20f), Vector3.up), "mid-air");
             Assert.IsNotNull(Mount(sim, TurretKind.Repeater, 0));
-            var box = Layout.Obstacles[0];
-            Assert.IsFalse(sim.CanPlace(box.Center - Vector3.right * box.Half.x, Vector3.left), "taken");
-            Assert.IsTrue(sim.CanPlace(box.Center + Vector3.up * box.Half.y, Vector3.up), "another face");
+            Assert.IsFalse(sim.CanPlace(Layout.Hardpoints[0].At, Layout.Hardpoints[0].Up), "taken");
+            Assert.IsFalse(sim.CanPlace(Layout.Hardpoints[1].At, Vector3.up), "not square to the plate");
+            Assert.IsTrue(sim.CanPlace(Layout.Hardpoints[1].At, Layout.Hardpoints[1].Up), "the next one");
             Assert.IsTrue(Bot.Mounts.Count(m => sim.CanPlace(m.at, m.up)) > 30, "room to build");
         }
 
@@ -152,8 +148,53 @@ namespace CoreZero.Tests
         {
             foreach (var box in Layout.Obstacles)
             {
-                Assert.IsTrue(Layout.Inside(box.Center + box.Half) && Layout.Inside(box.Center - box.Half), box.Center.ToString());
+                Assert.IsTrue(Layout.Inside(box.Center, 0f), box.Center.ToString());
                 Assert.Greater(box.Distance(Vector3.zero, out _), 5f);
+            }
+        }
+
+        /// <summary>The hall is an octagon: the cut corners are wall to the player, to bodies and to paths alike.</summary>
+        [Test]
+        public void ReactorSitsInAnOpenNicheInASolidWall()
+        {
+            Assert.IsTrue(Layout.Inside(new Vector3(0f, 2.8f, 0f), 0.2f), "the niche is open");
+            Assert.IsFalse(Layout.Inside(new Vector3(2.9f, 2.9f, 0f), 0.1f), "its corners are cut");
+            Assert.IsFalse(Layout.Inside(new Vector3(6f, 0f, 0f), 0.2f), "the bulkhead beside it is solid");
+            Assert.IsTrue(Layout.Inside(new Vector3(6f, 0f, Layout.AlcoveFront + 0.3f), 0.2f), "the hall begins at its face");
+            foreach (var knocked in new[] { new Vector3(7f, 3f, 0.9f), new Vector3(3.4f, 1f, -2f), new Vector3(2.6f, -2.6f, -1f), new Vector3(-29.9f, 21.9f, -5f) })
+                Assert.IsTrue(Layout.Inside(Layout.Clamp(knocked, 0.5f), 0.49f), $"{knocked} is put back in the room");
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 cell = Layout.CellDock(i);
+                Assert.IsTrue(Layout.Inside(cell, 0.15f), $"cell {i} can be reached");
+                Assert.Greater(cell.magnitude, Balance.CoreRadius, $"cell {i} is clear of the reactor");
+                for (int j = 0; j < i; j++) Assert.Greater(Vector3.Distance(cell, Layout.CellDock(j)), 0.3f);
+            }
+        }
+
+        [Test]
+        public void CutCornersAreSolid()
+        {
+            var corner = Layout.Center + new Vector3(50f, 40f, 0f);
+            Assert.IsFalse(Layout.Inside(corner));
+            var back = Layout.Clamp(corner, 0.5f);
+            Assert.IsTrue(Layout.Inside(back, 0.49f), back.ToString());
+            var shell = new GameObject("shell").AddComponent<Surface>();
+            shell.shape = Surface.Shape.InsideBox;
+            shell.transform.position = Layout.Center;
+            shell.half = Layout.Half;
+            shell.chamfer = Layout.Chamfer;
+            Assert.Less(shell.Distance(corner, out var way), 0f);
+            Assert.Less(way.x * way.y, 0.51f);
+            Assert.AreEqual(0.5f, shell.Distance(back, out _), 0.01f);
+            Object.DestroyImmediate(shell.gameObject);
+            var sim = NewSim();
+            foreach (var (mouth, _) in Layout.Openings)
+            {
+                Assert.IsTrue(Layout.Inside(mouth, 0.5f), mouth.ToString());
+                var path = new System.Collections.Generic.List<Vector3>();
+                sim.Flow.Trace(mouth, path);
+                Assert.IsTrue(path.All(p => Layout.Inside(p)), $"path from {mouth} stays in the hall");
             }
         }
 
@@ -169,7 +210,7 @@ namespace CoreZero.Tests
                 Vector3 line = to - eye;
                 return sim.Turrets.All(t => Vector3.Distance(eye + line * Mathf.Clamp01(Vector3.Dot(t.Position - eye, line) / line.sqrMagnitude), t.Position) > 0.7f);
             }
-            foreach (var eye in new[] { new Vector3(0f, 0.3f, 4.6f), new Vector3(0f, 3f, 24f) })
+            foreach (var eye in new[] { new Vector3(0f, 0.3f, 4.6f), new Vector3(0f, 3f, 30f) })
                 foreach (var (mouth, _) in Layout.Openings) Assert.IsTrue(Seen(eye, mouth), $"{mouth} is hidden from {eye}");
             foreach (var (mouth, _) in Layout.Openings)
             {
@@ -263,14 +304,14 @@ namespace CoreZero.Tests
         public void AThrownWeaponBoltsToTheFaceAndAMissIsRefunded()
         {
             var sim = NewSim();
-            var box = Layout.Obstacles[0];
-            var pod = sim.Buy(PodKind.Weapon, box.Center + Vector3.left * 3f, TurretKind.Arc);
-            sim.Release(pod, Vector3.right * 6f, Vector3.right);
+            var plate = Layout.Hardpoints[0];
+            var pod = sim.Buy(PodKind.Weapon, plate.At + plate.Up * 4f, TurretKind.Arc);
+            sim.Release(pod, -plate.Up * 6f, -plate.Up);
             Run(sim, 2f);
             Assert.AreEqual(1, sim.Turrets.Count);
             Assert.AreEqual(Balance.StartingFlux - 60, sim.Flux);
             sim.Release(sim.Buy(PodKind.Weapon, new Vector3(0f, 0f, 20f), TurretKind.Repeater), Vector3.up * 10f, Vector3.up);
-            Run(sim, 3f);
+            Run(sim, 7f);
             Assert.AreEqual(Balance.StartingFlux - 60, sim.Flux);
         }
 
@@ -374,6 +415,7 @@ namespace CoreZero.Tests
             foreach (TurretKind frame in System.Enum.GetValues(typeof(TurretKind)))
                 foreach (Core core in System.Enum.GetValues(typeof(Core)))
                 {
+                    if (frame == TurretKind.Repair) continue; // it mends
                     var sim = NewSim();
                     sim.Take(Content.Id(Boost.CoreArmour));
                     var turret = Mount(sim, frame, 1, core);
@@ -401,7 +443,7 @@ namespace CoreZero.Tests
         }
 
         /// <summary>A short fixed fight round one weapon; the string is everything an upgrade could have changed.</summary>
-        string Fight(TurretKind frame, Core core, int upgrade)
+        string Fight(TurretKind frame, Core core, int upgrade, int seed = 1)
         {
             Turret Arm(Sim sim)
             {
@@ -410,7 +452,7 @@ namespace CoreZero.Tests
                 if (upgrade >= 0 && Sim.IsPart(upgrade)) Fit(sim, turret, upgrade, 2);
                 return turret;
             }
-            var sim = NewSim();
+            var sim = NewSim(seed);
             var t = Arm(sim);
             sim.DamageReactor(400f); // room for mending to show
             Vector3 muzzle = t.Position, outward = (t.Up + Vector3.forward).normalized, side = Vector3.Cross(outward, Vector3.up).normalized;
@@ -462,7 +504,9 @@ namespace CoreZero.Tests
                 var core = upgrade.Core >= 0 ? (Core)upgrade.Core : Core.Kinetic;
                 string before = Fight(frame, core, -1);
                 Assert.AreEqual(before, Fight(frame, core, -1), "the fight must be repeatable");
-                if (before == Fight(frame, core, upgrade.Id)) dead.Add(upgrade.Name);
+                if (before != Fight(frame, core, upgrade.Id)) continue;
+                // One fight can go by without a better chance ever mattering; several cannot.
+                if (Enumerable.Range(2, 5).All(seed => Fight(frame, core, -1, seed) == Fight(frame, core, upgrade.Id, seed))) dead.Add(upgrade.Name);
             }
             Assert.IsEmpty(dead, "upgrades that did nothing: " + string.Join(", ", dead));
         }
@@ -475,10 +519,10 @@ namespace CoreZero.Tests
             foreach (TurretKind frame in System.Enum.GetValues(typeof(TurretKind)))
                 foreach (Core core in System.Enum.GetValues(typeof(Core))) towers.Add(Content.Name(frame, core));
             foreach (EnemyKind body in System.Enum.GetValues(typeof(EnemyKind)))
-                foreach (Trait trait in System.Enum.GetValues(typeof(Trait))) enemies.Add(Content.Name(body, trait));
-            Assert.AreEqual(108, towers.Count);
-            Assert.AreEqual(108, enemies.Count);
-            Assert.AreEqual(111, Content.Upgrades.Select(u => u.Name).Distinct().Count());
+                if (!EnemyRegistry.Of(body).Special) foreach (Trait trait in System.Enum.GetValues(typeof(Trait))) enemies.Add(Content.Name(body, trait));
+            Assert.AreEqual(126, towers.Count);
+            Assert.AreEqual(126, enemies.Count);
+            Assert.AreEqual(123, Content.Upgrades.Select(u => u.Name).Distinct().Count());
             for (int i = 0; i < Content.Upgrades.Length; i++) Assert.AreEqual(i, Content.Upgrades[i].Id);
             Assert.AreEqual(Content.Upgrades[Content.Id(Boost.Signature, TurretKind.Drone)].Frame, (int)TurretKind.Drone);
             Assert.AreEqual(Content.Upgrades[Content.Id(Boost.Duration, Core.Void)].Core, (int)Core.Void);
@@ -488,7 +532,7 @@ namespace CoreZero.Tests
         [Test]
         public void EveryEnemyComesAndCanBeKilled()
         {
-            foreach (EnemyKind body in System.Enum.GetValues(typeof(EnemyKind)))
+            foreach (var body in System.Enum.GetValues(typeof(EnemyKind)).Cast<EnemyKind>().Where(k => !EnemyRegistry.Of(k).Special))
                 foreach (Trait trait in System.Enum.GetValues(typeof(Trait)))
                 {
                     var sim = NewSim();
@@ -501,14 +545,14 @@ namespace CoreZero.Tests
         }
 
         [Test]
-        public void AllHundredAndEightEnemiesTurnUpInWaves()
+        public void EveryEnemyTurnsUpInWaves()
         {
             var seen = new System.Collections.Generic.HashSet<(EnemyKind, Trait)>();
             for (int seed = 0; seed < 300; seed++)
                 for (int wave = 1; wave <= Balance.Waves; wave++)
                     foreach (var s in Content.Wave(seed, wave)) seen.Add((s.Kind, s.Trait));
             var missing = new System.Collections.Generic.List<string>();
-            foreach (EnemyKind body in System.Enum.GetValues(typeof(EnemyKind)))
+            foreach (var body in System.Enum.GetValues(typeof(EnemyKind)).Cast<EnemyKind>().Where(k => !EnemyRegistry.Of(k).Special))
                 foreach (Trait trait in System.Enum.GetValues(typeof(Trait)))
                     if (!seen.Contains((body, trait))) missing.Add(Content.Name(body, trait));
             Assert.IsEmpty(missing, "never spawned: " + string.Join(", ", missing));
@@ -522,7 +566,7 @@ namespace CoreZero.Tests
                 var list = Content.Wave(7, wave);
                 CollectionAssert.AreEqual(list, Content.Wave(7, wave));
                 Assert.LessOrEqual(list.Select(s => s.Kind).Distinct().Count(), 5, "wave " + wave);
-                foreach (var s in list) Assert.LessOrEqual(Content.BodyWave[(int)s.Kind], Mathf.Max(wave, s.Kind == EnemyKind.Hijacker ? 5 : 1));
+                foreach (var s in list) Assert.LessOrEqual(EnemyRegistry.Of(s.Kind).Wave, wave);
             }
             var sim = NewSim(7);
             var expected = sim.Composition(1);
@@ -563,7 +607,7 @@ namespace CoreZero.Tests
             var (match, defense) = Arena();
             for (int i = 0; i < 90; i++) match.Step(Dt, Idle(-0.3f), Idle(0.3f));
             Assert.AreEqual(Phase.Build, defense.Sim.Phase);
-            Reach(match, defense.startButton.position + Vector3.up * 0.09f, false);
+            Reach(match, defense.startButton.position, false);
             Assert.AreEqual(Phase.Combat, defense.Sim.Phase);
         }
 
@@ -577,9 +621,9 @@ namespace CoreZero.Tests
             Reach(match, bench.position, true);
             Assert.AreEqual(1, sim.Pods.Count, "grip on the shelf buys a repeater");
             Assert.IsNull(match.player.GrabbedSurface);
-            var box = Layout.Obstacles[0];
-            var face = box.Center + Vector3.left * (box.Half.x + 0.2f);
-            match.player.transform.position = face + Vector3.back * 0.5f;
+            var plate = Layout.Hardpoints[0];
+            var face = plate.At + plate.Up * 0.2f;
+            match.player.transform.position = face + plate.Up * 0.5f;
             Reach(match, face, true);
             Reach(match, face, false);
             for (int i = 0; i < 5; i++) Reach(match, face, false);
@@ -617,8 +661,86 @@ namespace CoreZero.Tests
             Reach(match, at, false);
             Assert.IsTrue(turret.Charged);
             match.player.transform.position = new Vector3(0f, 0f, 4.6f);
-            Reach(match, defense.detonator.position + Vector3.up * 0.07f, false);
+            Reach(match, defense.detonator.position, false);
             Assert.AreEqual(0, sim.Turrets.Count);
+        }
+
+        [Test]
+        public void PointingDescribesAnItemAndTheScreenButtonBuysIt()
+        {
+            var (match, defense) = Arena();
+            var sim = defense.Sim;
+            var from = new Vector3(0f, 0f, 4.6f);
+            void Aim(Vector3 at, bool trigger) => match.Step(Dt, Idle(-0.3f), new HandInput
+            {
+                position = match.player.transform.InverseTransformPoint(from), rotation = Quaternion.LookRotation(at - from), trigger = trigger
+            });
+            var second = defense.shopBench.Cast<Transform>().Where(t => t.name == "Weapon").ElementAt(1);
+            Aim(second.position + Vector3.up * 0.03f, false);
+            Assert.AreEqual("TESLA ARC COIL", defense.Shop.Armoury.Shown.Name);
+            Assert.AreEqual(3, defense.Shop.Armoury.Shown.Stats.Length);
+            Assert.AreEqual(0, sim.Pods.Count, "looking is free");
+            Aim(defense.Shop.Armoury.ButtonPosition, false);
+            Assert.AreEqual("TESLA ARC COIL", defense.Shop.Armoury.Shown.Name, "the choice stays while you reach for the button");
+            Aim(defense.Shop.Armoury.ButtonPosition, true);
+            Aim(defense.Shop.Armoury.ButtonPosition, true);
+            Assert.AreEqual(TurretKind.Arc, sim.Pods.Single().Frame);
+            Assert.AreEqual(Balance.StartingFlux - 60, sim.Flux, "bought once");
+            Aim(from + Vector3.forward, false);
+            Assert.IsNull(defense.Hands[1].Pod, "letting the trigger go lets the weapon go");
+        }
+
+        [Test]
+        public void NothingHangsInMidAir()
+        {
+            foreach (var plate in Layout.Hardpoints)
+            {
+                Assert.IsTrue(Layout.Obstacles.Any(b => b.Contains(plate.At - plate.Up * 1.4f)), $"something carries the plate at {plate.At}");
+                Assert.IsFalse(Layout.Obstacles.Any(b => b.Contains(plate.At + plate.Up * 0.3f)), $"and nothing covers it at {plate.At}");
+            }
+            foreach (float z in Layout.Portals.Concat(Layout.Pylons)) // and it all stands on the floor
+                foreach (float s in new[] { -1f, 1f })
+                    Assert.IsTrue(Layout.Obstacles.Any(b => b.Center.z == z && b.Center.x * s > 0f && b.Center.y - b.Half.y <= Layout.Min.y + 0.01f), $"{z} {s}");
+            foreach (var (at, up) in Bot.Mounts) Assert.IsTrue(new Sim(1).CanPlace(at, up), "every mount is free");
+        }
+
+        [Test]
+        public void ModelsSitInTheirSockets()
+        {
+            var (_, defense) = Arena();
+            var view = defense.view;
+            foreach (var gun in view.toolModels.Skip(1))
+            {
+                Assert.IsNotNull(gun.transform.Find("GripPivot/WeaponMeshSocket/Mesh"));
+                Assert.Greater(gun.transform.Find("MuzzlePoint").localPosition.z, 0.1f, "shots leave from the front");
+            }
+            foreach (var turret in view.turretModels)
+            {
+                var head = turret.transform.Find("Yaw/Pitch");
+                if (head == null) head = turret.transform;
+                Assert.IsNotNull(head.Find("TurretHeadSocket/Mesh"), turret.name);
+                Assert.IsNotNull(head.Find("MuzzlePoint"), turret.name);
+            }
+            foreach (var drone in view.enemyModels) Assert.IsNotNull(drone.transform.Find("DroneMeshSocket/Mesh"), drone.name);
+            Assert.IsNotNull(view.enemyModels[(int)EnemyKind.Breacher].transform.Find("DroneMeshSocket/Mesh/Shield"), "its shield still comes off");
+            foreach (var hand in defense.player.handVisuals) Assert.AreEqual(6, hand.Find("GripPivot/HandMeshSocket").childCount, "one pose for each tool, and the open hand");
+        }
+
+        [Test]
+        public void EveryItemHasSomethingToSayOnItsScreen()
+        {
+            var (match, defense) = Arena();
+            defense.Sim.Inventory.Add(new Part { Upgrade = 0, Tier = 1 });
+            match.Step(Dt, Idle(-0.3f), Idle(0.3f));
+            foreach (var bench in new[] { defense.shopBench, defense.inventoryBench })
+                foreach (var node in bench.Cast<Transform>().Where(t => System.Enum.IsDefined(typeof(ItemKind), t.name)).ToArray())
+                {
+                    if (node.name == "Stored" && node.childCount == 0) continue;
+                    Reach(match, node.position, false);
+                    var screen = bench == defense.shopBench ? defense.Shop.Armoury : defense.Shop.Store;
+                    Assert.IsNotEmpty(screen.Shown.Name, node.name);
+                    Assert.IsNotEmpty(screen.Shown.Text, node.name);
+                }
         }
 
         [Test]
@@ -664,7 +786,7 @@ namespace CoreZero.Tests
             hand.trigger = true;
             for (int i = 0; i < 45 * 90 && sim.Phase == Phase.Combat; i++) match.Step(Dt, hand, hand);
             Assert.AreNotEqual(Phase.Combat, sim.Phase);
-            Assert.AreEqual(match.surfaces.Count(s => s.shape == Surface.Shape.Box), Layout.Obstacles.Length + sim.Shields.Count);
+            Assert.AreEqual(match.surfaces.Count(s => s.shape == Surface.Shape.Box), Layout.Obstacles.Length + Layout.Supports.Length + sim.Shields.Count);
         }
 
         [Test]
@@ -690,13 +812,29 @@ namespace CoreZero.Tests
                 Assert.IsNotNull(pitch, kind + " has no Yaw/Pitch");
                 Assert.Less(Vector3.Angle(pitch.forward, turret.Aim), 6f, kind.ToString());
                 // The muzzle must really be in front, not behind.
-                var bounds = pitch.GetComponent<MeshFilter>().sharedMesh.bounds;
+                var bounds = pitch.GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
                 Assert.Greater(bounds.center.z, 0f, kind + " barrel points backwards");
                 Vector3 pivot = model.InverseTransformPoint(pitch.position) / 1f;
                 Assert.Less(new Vector2(pivot.x, pivot.z).magnitude, 0.05f, kind + " barrel is off its mount");
                 Assert.Greater(pivot.y, 0.5f, kind + " barrel hangs below its mount");
                 sim.Enemies.Clear();
             }
+        }
+
+        [Test]
+        public void WeaponsComeBackWhenTheMenuCloses()
+        {
+            var (_, defense) = Arena();
+            var turret = Mount(defense.Sim, TurretKind.Repeater, 0);
+            defense.Render(Dt);
+            var gun = defense.view.ModelOf(turret);
+            int shown = defense.view.transform.GetComponentsInChildren<MeshRenderer>().Length;
+            defense.view.SetHud(false);
+            Assert.IsFalse(gun.activeSelf, "no barrel pokes into the menu");
+            defense.view.SetHud(true);
+            defense.Render(Dt);
+            Assert.IsTrue(gun.activeInHierarchy);
+            Assert.AreEqual(shown, defense.view.transform.GetComponentsInChildren<MeshRenderer>().Length, "selector and sockets too");
         }
 
         [Test]

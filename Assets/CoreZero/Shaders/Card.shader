@@ -46,9 +46,10 @@ Shader "CoreZero/Card"
                 float inside = saturate(0.5 - d / aa);
                 float border = saturate(0.5 + (d + lerp(_Border, 0.0055, hover)) / aa) * step(1e-4, _Border + hover);
                 float3 art = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, p / (2.0 * half_) + 0.5).rgb * i.color.rgb;
-                float fade = _Fade * saturate((-p.y / half_.y + 0.05) * 1.25);
-                art = lerp(art, float3(0.022, 0.012, 0.055), fade * 0.88) * (1.0 + 0.18 * hover);
-                float3 edge = lerp(float3(0.62, 0.66, 0.72), float3(0.36, 0.56, 1.0), hover);
+                // Scrim: nothing at the middle, 88% black by the top of the heading, level from there down.
+                float fade = _Fade * smoothstep(0.0, 0.5, -p.y / half_.y);
+                art = lerp(art * (1.0 + 0.18 * hover), 0.0, fade * 0.88);
+                float3 edge = lerp(float3(0.2, 0.26, 0.33), float3(0.05, 0.62, 0.95), hover);
                 float3 colour = lerp(art, edge, border);
                 float halo = (1.0 - inside) * exp(-max(d, 0.0) * 170.0) * 0.85 * hover;
                 colour = lerp(edge, colour, inside);

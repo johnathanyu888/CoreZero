@@ -23,7 +23,10 @@ namespace CoreZero.EditorTools
         {
             Directory.CreateDirectory(UiFolder);
             AssetDatabase.Refresh();
-            Font("ShareTechMono", "ShareTechMono.ttf");
+            Font("Rajdhani", "Rajdhani-SemiBold.ttf");
+            Holo("HoloPanel", 0.0016f, 1f);
+            Holo("HoloButton", 0.0012f, 0f);
+            Holo("HoloBar", 0f, 0f);
             string path = UiFolder + "/Panel.mat";
             if (AssetDatabase.LoadAssetAtPath<Material>(path) == null)
                 AssetDatabase.CreateAsset(new Material(Shader.Find("CoreZero/Panel")), path);
@@ -39,6 +42,16 @@ namespace CoreZero.EditorTools
             }
             AssetDatabase.SaveAssets();
             Debug.Log("CoreZero UI resources ready.");
+        }
+
+        static void Holo(string name, float line, float grid)
+        {
+            string path = $"{UiFolder}/{name}.mat";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null) AssetDatabase.CreateAsset(material = new Material(Shader.Find("CoreZero/Holo")), path);
+            material.SetFloat("_Line", line);
+            material.SetFloat("_Grid", grid);
+            EditorUtility.SetDirty(material);
         }
 
         static void Font(string name, string file)

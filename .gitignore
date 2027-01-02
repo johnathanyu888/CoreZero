@@ -19,3 +19,11 @@ test-results*.xml
 /Assets/CompositionLayers*
 /Assets/XR/UserSimulationSettings*
 /Assets/XR/Temp*
+
+# Downloaded source models: an inbox, not part of the project
+/Assets/raw/*
+!/Assets/raw/README.md
+!/Assets/raw/README.md.meta
+
+# Full downloads (ArtSource/fetch_assets.py gets them again)
+/Assets/external/models~/

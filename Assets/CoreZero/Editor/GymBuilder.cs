@@ -201,6 +201,7 @@ namespace CoreZero.EditorTools
         {
             var text = CoreZero.Draw.Label(head, 0.024f, new Color32(0xE6, 0xF4, 0xFF, 255), overlay: true);
             text.transform.localPosition = new Vector3(0f, -0.22f, 0.8f);
+            Ui.Box(text.transform, 0f, 0f, 0.42f, 0.042f, 0.008f, Ui.Screen, 6); // never bare text over the scene
             return text;
         }
     }

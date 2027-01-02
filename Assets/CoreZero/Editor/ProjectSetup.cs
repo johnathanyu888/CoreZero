@@ -33,6 +33,8 @@ namespace CoreZero.EditorTools
             quest.msaaSampleCount = 4;
             quest.renderScale = 1f;
             quest.supportsHDR = false;
+            Set(quest, "m_MainLightShadowsSupported", 0);
+            Set(quest, "m_AdditionalLightsRenderingMode", 0); // Hull.shader has its own cheap reactor light there
             var pc = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
             // Post passes force an intermediate target on Quest and can undo foveation.
             var mobile = AssetDatabase.LoadAssetAtPath<UniversalRendererData>("Assets/Settings/Mobile_Renderer.asset");
@@ -40,10 +42,31 @@ namespace CoreZero.EditorTools
             EditorUtility.SetDirty(mobile);
             pc.supportsHDR = true;
             pc.msaaSampleCount = 4;
-            EditorUtility.SetDirty(pc); // shortcut: no HDR/bloom until the Phase 4 look-dev pass.
+            Set(pc, "m_MainLightShadowsSupported", 1);
+            Set(pc, "m_ShadowCascadeCount", 2);
+            Set(pc, "m_AdditionalLightsRenderingMode", 1);
+            Set(pc, "m_AdditionalLightShadowsSupported", 1);
+            Set(pc, "m_AdditionalLightsShadowmapResolution", 2048); // six reactor faces and the bench spot
+            var ao = AssetDatabase.LoadAllAssetsAtPath("Assets/Settings/PC_Renderer.asset").First(a => a.name == "ScreenSpaceAmbientOcclusion");
+            Set(ao, "m_Settings.Downsample", 1); // half resolution keeps it affordable at 90 Hz
+            Set(ao, "m_Settings.Intensity", 1.6f);
+            Set(ao, "m_Settings.Radius", 0.35f);
+            Set(ao, "m_Settings.DirectLightingStrength", 0.35f);
+            EditorUtility.SetDirty(pc);
             EditorUtility.SetDirty(quest);
             AssetDatabase.SaveAssets();
             Debug.Log("CoreZero project settings applied.");
+        }
+
+        internal static void Set(Object asset, string property, float value)
+        {
+            var serialized = new SerializedObject(asset);
+            var field = serialized.FindProperty(property);
+            if (field.propertyType == SerializedPropertyType.Boolean) field.boolValue = value != 0f;
+            else if (field.propertyType == SerializedPropertyType.Float) field.floatValue = value;
+            else field.intValue = (int)value;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(asset);
         }
 
         static void ConfigureXR(BuildTargetGroup group)

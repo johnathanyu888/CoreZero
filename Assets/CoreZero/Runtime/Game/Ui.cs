@@ -16,11 +16,12 @@ namespace CoreZero
             else Object.DestroyImmediate(thing);
         }
 
-        public static readonly Color White = new Color(0.94f, 0.96f, 1f), Note = new Color(0.72f, 0.74f, 0.82f),
-            Ink = new Color32(46, 46, 49, 255), Teal = new Color32(42, 150, 156, 255), TealBright = new Color32(70, 224, 232, 255),
-            Blue = new Color32(60, 190, 245, 255), Amber = new Color32(255, 176, 32, 255), Red = new Color32(232, 70, 82, 255),
-            Backdrop = new Color32(148, 165, 181, 255), Shell = new Color32(52, 64, 78, 255), Screen = new Color32(9, 13, 18, 255),
-            Row = new Color32(15, 15, 19, 255), Bar_ = new Color32(86, 96, 112, 255);
+        // Greys carry the layout; cyan is the only accent, red and amber only ever mean trouble.
+        public static readonly Color White = new Color(0.93f, 0.97f, 1f), Note = new Color(0.6f, 0.69f, 0.78f),
+            Ink = new Color32(45, 55, 68, 255), Teal = new Color32(16, 130, 156, 255), TealBright = new Color32(52, 214, 240, 255),
+            Amber = new Color32(255, 138, 30, 255), Backdrop = new Color32(15, 20, 27, 255), Shell = new Color32(38, 46, 57, 255),
+            Screen = new Color32(8, 12, 17, 255), Row = new Color32(24, 31, 40, 255), Bar_ = new Color32(40, 50, 62, 255),
+            GlassBody = new Color(0.004f, 0.009f, 0.014f, 0.82f);
 
         static readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
         static Material flat;
@@ -66,6 +67,31 @@ namespace CoreZero
             Highlight(mesh, size, cut, 0f);
             Paint(mesh, tint);
             return Renderer(Node("card", parent, at), mesh, CardMaterial(art), order);
+        }
+
+        /// <summary>A pane of holo glass in the world: panel, bar or button (materials made by UiSetup). Colour is linear.</summary>
+        public static Mesh Glass(Transform parent, Vector2 size, float cut, Color body, int order, string kind = "HoloPanel", Vector3 at = default)
+        {
+            if (!materials.TryGetValue(kind, out var material) || material == null) materials[kind] = material = Resources.Load<Material>("UI/" + kind);
+            Vector2 outer = size / 2f + Vector2.one * (kind == "HoloBar" ? 0f : 0.02f); // room for the halo
+            var corners = new[] { new Vector2(-outer.x, -outer.y), new Vector2(-outer.x, outer.y), new Vector2(outer.x, outer.y), new Vector2(outer.x, -outer.y) };
+            var mesh = new Mesh { name = "glass" };
+            mesh.vertices = System.Array.ConvertAll(corners, c => (Vector3)c);
+            mesh.uv = corners;
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            Highlight(mesh, size, cut, 0f);
+            Paint(mesh, body);
+            Renderer(Node("glass", parent, at), mesh, material, order);
+            return mesh;
+        }
+
+        /// <summary>Depth-tested text for glass panes; Text below draws over everything, for menus.</summary>
+        public static TextMeshPro Label(Transform parent, float height, float x, float y, Color colour, TextAlignmentOptions align, float width)
+        {
+            var label = CoreZero.Draw.Label(parent, height, colour, align: align, width: width);
+            bool left = align == TextAlignmentOptions.Left || align == TextAlignmentOptions.TopLeft;
+            label.transform.localPosition = new Vector3(left ? x + width / 2f : align == TextAlignmentOptions.Right ? x - width / 2f : x, y, -0.004f);
+            return label;
         }
 
         public static void Highlight(Mesh card, Vector2 size, float cut, float amount)
@@ -130,14 +156,14 @@ namespace CoreZero
             Slant(parent, end + 0.008f, end + 0.028f, bottom, top, Teal);
             Slant(parent, end + 0.038f, end + 0.058f, bottom, top, Teal);
             Box(parent, (left + right) / 2f, bottom - 0.004f, right - left, 0.005f, 0f, Ink, 5);
-            if (crumb != null) Text(parent, crumb, 0.03f, end + 0.115f, y - 0.006f, Ink, TextAlignmentOptions.Left);
+            if (crumb != null) Text(parent, crumb, 0.03f, end + 0.115f, y - 0.006f, Note, TextAlignmentOptions.Left);
         }
 
         /// <summary>Terminal housing around a screen, after the Echo lobby touchscreens.</summary>
         public static void Terminal(Transform parent, float w, float h, Color screen)
         {
             Box(parent, 0f, 0f, w, h, h * 0.085f, Shell, 3);
-            Box(parent, 0f, h / 2f - h * 0.02f, w * 0.76f, h * 0.015f, h * 0.006f, Red, 4);
+            Box(parent, 0f, h / 2f - h * 0.02f, w * 0.76f, h * 0.015f, h * 0.006f, Teal, 4);
             Box(parent, 0f, -h * 0.01f, w * 0.933f, h * 0.89f, h * 0.055f, screen, 4);
         }
 
@@ -213,14 +239,15 @@ namespace CoreZero
         {
             var text = new GameObject("text").AddComponent<TextMeshPro>();
             text.transform.SetParent(parent, false);
-            const string font = "ShareTechMono";
+            const string font = "Rajdhani";
             text.font = Resources.Load<TMP_FontAsset>($"Fonts/{font} SDF");
             if (overlay) text.fontSharedMaterial = Resources.Load<Material>($"Fonts/{font} Overlay");
             text.rectTransform.sizeDelta = new Vector2(width, 0.01f);
             text.alignment = align;
             text.textWrappingMode = TextWrappingModes.Normal;
             text.overflowMode = TextOverflowModes.Overflow;
-            text.fontSize = height * 10f;
+            text.fontSize = height * 11.5f; // Rajdhani draws small for its size
+            text.characterSpacing = 3f;
             text.color = colour;
             text.sortingOrder = 7;
             return text;

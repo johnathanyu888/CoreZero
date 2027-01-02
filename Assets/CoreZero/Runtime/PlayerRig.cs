@@ -20,10 +20,10 @@ namespace CoreZero
 
         [Header("Movement")]
         public float drag = 0.08f;
-        public float softCap = 9f;
-        public float boostCap = 14f;
-        public float thrustAcceleration = 3f;
-        public float boostImpulse = 6f;
+        public float softCap = 13f;
+        public float boostCap = 20f;
+        public float thrustAcceleration = 4.5f;
+        public float boostImpulse = 9f;
         public float boostCooldown = 3f;
         public float brakeRate = 4f;
         public float bodyRadius = 0.25f;

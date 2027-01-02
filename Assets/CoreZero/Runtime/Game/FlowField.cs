@@ -4,32 +4,35 @@ using UnityEngine;
 namespace CoreZero
 {
     /// <summary>
-    /// Shortest way to the reactor from every 1 m cell of the arena (Dijkstra, 26 neighbours, no corner
+    /// Shortest way to the reactor from every 3 m cell of the air the drones use (Dijkstra, 26 neighbours, no corner
     /// cutting). Rebuilt only when a nanoshield appears or breaks.
     /// </summary>
     public class FlowField
     {
-        const float Pad = 0.9f; // bodies keep this far from blocks. shortcut: one field for all sizes; add a second if the big ones clip
+        public const int Size = 3;
+        /// <summary>Not the whole hangar, only the part worth flying through.</summary>
+        static readonly Vector3 Low = new Vector3(-45f, -21f, -6f), High = new Vector3(45f, 24f, 234f);
+        const float Pad = 1.2f; // bodies keep this far from blocks. shortcut: one field for all sizes; add a second if the big ones clip
         const int Unreached = int.MaxValue;
-        static readonly int X = Mathf.RoundToInt(Layout.Max.x - Layout.Min.x), Y = Mathf.RoundToInt(Layout.Max.y - Layout.Min.y),
-            Z = Mathf.RoundToInt(Layout.Max.z - Layout.Min.z);
+        static readonly int X = Mathf.RoundToInt(High.x - Low.x) / Size, Y = Mathf.RoundToInt(High.y - Low.y) / Size,
+            Z = Mathf.RoundToInt(High.z - Low.z) / Size;
 
         readonly bool[] solid = new bool[X * Y * Z];
-        readonly int[] cost = new int[X * Y * Z]; // tenths of a metre to the reactor
+        readonly int[] cost = new int[X * Y * Z]; // tenths of a cell to the reactor
         readonly List<int>[] buckets = new List<int>[32];
 
         static int Index(int x, int y, int z) => x + X * (y + Y * z);
-        static Vector3 CellCenter(int x, int y, int z) => Layout.Min + new Vector3(x + 0.5f, y + 0.5f, z + 0.5f);
+        static Vector3 CellCenter(int x, int y, int z) => Low + new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * Size;
         static void Cell(Vector3 p, out int x, out int y, out int z)
         {
-            x = Mathf.Clamp(Mathf.FloorToInt(p.x - Layout.Min.x), 0, X - 1);
-            y = Mathf.Clamp(Mathf.FloorToInt(p.y - Layout.Min.y), 0, Y - 1);
-            z = Mathf.Clamp(Mathf.FloorToInt(p.z - Layout.Min.z), 0, Z - 1);
+            x = Mathf.Clamp(Mathf.FloorToInt((p.x - Low.x) / Size), 0, X - 1);
+            y = Mathf.Clamp(Mathf.FloorToInt((p.y - Low.y) / Size), 0, Y - 1);
+            z = Mathf.Clamp(Mathf.FloorToInt((p.z - Low.z) / Size), 0, Z - 1);
         }
 
         public void Build(IEnumerable<Box> blocks)
         {
-            System.Array.Clear(solid, 0, solid.Length);
+            for (int i = 0; i < solid.Length; i++) solid[i] = !Layout.Inside(CellCenter(i % X, i / X % Y, i / (X * Y)), 0.3f); // the cut corners
             foreach (var box in blocks)
             {
                 Cell(box.Center - box.Half - Vector3.one * Pad, out int x0, out int y0, out int z0);
@@ -114,12 +117,12 @@ namespace CoreZero
         public float Distance(Vector3 p)
         {
             int c = cost[Near(p)];
-            return c == Unreached ? float.MaxValue : c * 0.1f;
+            return c == Unreached ? float.MaxValue : c * 0.1f * Size;
         }
 
-        bool Clear(Vector3 from, Vector3 to)
+        public bool Clear(Vector3 from, Vector3 to)
         {
-            int steps = Mathf.CeilToInt(Vector3.Distance(from, to) / 0.4f);
+            int steps = Mathf.CeilToInt(Vector3.Distance(from, to) / 0.8f);
             for (int i = 1; i <= steps; i++)
             {
                 Cell(Vector3.Lerp(from, to, i / (float)steps), out int x, out int y, out int z);
@@ -128,13 +131,19 @@ namespace CoreZero
             return true;
         }
 
+        /// <summary>Just off the bridge's bow, above its rail: every route comes in over it.</summary>
+        static readonly Vector3 Door = new Vector3(0f, 0.4f, 13f);
+
+        readonly List<Vector3> ahead = new List<Vector3>();
+
         /// <summary>Where to head from here: the furthest point down the field that is straight ahead.</summary>
         public Vector3 Next(Vector3 from)
         {
             int at = Near(from);
             if (cost[at] == 0 || cost[at] == Unreached) return Vector3.zero;
-            Vector3 target = Vector3.zero;
-            for (int step = 0; step < 8 && cost[at] > 0; step++)
+            if (from.z > Door.z + 2f && Clear(from, Door)) return Door; // nothing in the way
+            ahead.Clear();
+            while (cost[at] > 0 && ahead.Count < 120)
             {
                 int x = at % X, y = at / X % Y, z = at / (X * Y), best = at;
                 for (int dz = -1; dz <= 1; dz++)
@@ -143,11 +152,11 @@ namespace CoreZero
                     if (Open(x, y, z, dx, dy, dz) && cost[Index(x + dx, y + dy, z + dz)] < cost[best]) best = Index(x + dx, y + dy, z + dz);
                 if (best == at) break;
                 at = best;
-                var point = CellCenter(at % X, at / X % Y, at / (X * Y));
-                if (step > 0 && !Clear(from, point)) break;
-                target = point;
+                ahead.Add(CellCenter(at % X, at / X % Y, at / (X * Y)));
             }
-            return target;
+            for (int k = ahead.Count - 1; k > 0; k -= 1 + k / 8) // the far end first: it is usually in sight
+                if (Clear(from, ahead[k])) return ahead[k];
+            return ahead.Count > 0 ? ahead[0] : Vector3.zero;
         }
 
         /// <summary>The whole route from a point, as drawn for the player before a round.</summary>

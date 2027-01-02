@@ -1,38 +1,41 @@
+using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
 namespace CoreZero.EditorTools
 {
     /// <summary>
-    /// Tiling surface detail from periodic noise, one array slice per material family:
-    /// 0 painted plate, 1 brushed metal, 2 tread plate, 3 rubber. RG = normal slope, B = height, A = roughness.
+    /// Packs the CC0 surfaces in Assets/external/pbr (ArtSource/fetch_surfaces.py) into one array for the hull shader.
+    /// RG = normal slope, B = height (or how solid the grate is), A = roughness about its own middle.
     /// </summary>
     static class SurfaceMaps
     {
-        const int Size = 256, Layers = 4;
-        const string Path = "Assets/CoreZero/Generated/SurfaceMaps.asset";
+        const int Size = 512;
+        const string Source = "Assets/external/pbr", Path = "Assets/CoreZero/Generated/SurfaceMaps.asset";
+        // In the order of the layer numbers ArenaBuilder.Bake writes; the number is how strongly the relief shows.
+        static readonly (string name, float relief)[] Layers =
+        { ("PowderCoat", 0.35f), ("BrushedSteel", 0.45f), ("Gunmetal", 0.4f), ("Rubber", 0.8f), ("WallPlating", 0.7f), ("Grate", 1f), ("CarbonFibre", 0.7f) };
 
         public static Texture2DArray Build()
         {
-            var array = new Texture2DArray(Size, Size, Layers, TextureFormat.RGBA32, true, true)
-            { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
-            var height = new float[Size * Size];
-            var rough = new float[Size * Size];
-            var pixels = new Color32[Size * Size];
-            for (int layer = 0; layer < Layers; layer++)
+            var array = new Texture2DArray(Size, Size, Layers.Length, TextureFormat.RGBA32, true, true)
+            { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 8 };
+            for (int layer = 0; layer < Layers.Length; layer++)
             {
-                for (int y = 0; y < Size; y++)
-                for (int x = 0; x < Size; x++)
-                    (height[y * Size + x], rough[y * Size + x]) = Sample(layer, (float)x / Size, (float)y / Size);
-                float strength = layer == 2 ? 3f : layer == 1 ? 0.8f : 1.6f;
-                for (int y = 0; y < Size; y++)
-                for (int x = 0; x < Size; x++)
+                var (name, relief) = Layers[layer];
+                var normal = Read(name, "Normal");
+                var rough = Read(name, "Roughness");
+                var height = Read(name, name == "Grate" ? "Opacity" : "Height");
+                float middle = rough.Average(c => c.r), low = height.Min(c => c.r), high = height.Max(c => c.r);
+                var pixels = new Color[Size * Size];
+                for (int i = 0; i < pixels.Length; i++)
                 {
-                    float dx = height[y * Size + (x + 1) % Size] - height[y * Size + (x + Size - 1) % Size];
-                    float dy = height[(y + 1) % Size * Size + x] - height[(y + Size - 1) % Size * Size + x];
-                    pixels[y * Size + x] = new Color(0.5f - dx * strength, 0.5f - dy * strength, height[y * Size + x], rough[y * Size + x]);
+                    float z = Mathf.Max(0.2f, normal[i].b * 2f - 1f);
+                    pixels[i] = new Color(0.5f + (normal[i].r - 0.5f) / z * relief, 0.5f + (normal[i].g - 0.5f) / z * relief,
+                                          Mathf.InverseLerp(low, high, height[i].r), 0.5f + rough[i].r - middle);
                 }
-                array.SetPixels32(pixels, layer);
+                array.SetPixels(pixels, layer);
             }
             array.Apply(true, true);
             AssetDatabase.DeleteAsset(Path);
@@ -40,65 +43,16 @@ namespace CoreZero.EditorTools
             return array;
         }
 
-        static (float height, float rough) Sample(int layer, float u, float v)
+        static Color[] Read(string name, string map)
         {
-            switch (layer)
-            {
-                case 0: // orange peel, a few long scratches that catch the light
-                {
-                    float peel = Fbm(u, v, 24, 24, 3);
-                    float scratch = Mathf.Max(0f, Fbm(u + v, v, 3, 90, 2) - 0.72f) * 3.5f;
-                    float stain = Fbm(u, v, 4, 4, 4);
-                    return (0.5f + (peel - 0.5f) * 0.07f - scratch * 0.2f, 0.5f + (stain - 0.5f) * 0.6f - scratch * 0.4f);
-                }
-                case 1: // brushed: stretched noise
-                {
-                    float brush = Fbm(u, v, 2, 128, 2);
-                    return (0.5f + (brush - 0.5f) * 0.12f, 0.5f + (brush - 0.5f) * 0.7f + (Fbm(u, v, 5, 5, 3) - 0.5f) * 0.5f);
-                }
-                case 2: // tread: raised lozenges, alternating direction
-                {
-                    float cu = u * 8f, cv = v * 8f;
-                    bool turn = ((int)cu + (int)cv & 1) == 0;
-                    float a = cu % 1f - 0.5f, b = cv % 1f - 0.5f;
-                    float along = (turn ? a + b : a - b) * 0.707f, across = (turn ? a - b : a + b) * 0.707f;
-                    float bump = Mathf.Clamp01(1f - new Vector2(along / 0.36f, across / 0.1f).magnitude);
-                    float wear = Fbm(u, v, 16, 16, 3);
-                    return (0.3f + Mathf.Sqrt(bump) * 0.6f + (wear - 0.5f) * 0.1f, 0.55f - bump * 0.3f + (wear - 0.5f) * 0.4f);
-                }
-                default: // rubber: fine grain
-                {
-                    float grain = Fbm(u, v, 64, 64, 2);
-                    return (0.5f + (grain - 0.5f) * 0.6f, 0.5f + (grain - 0.5f) * 0.3f);
-                }
-            }
-        }
-
-        static float Fbm(float u, float v, int px, int py, int octaves)
-        {
-            float sum = 0f, weight = 0.5f, total = 0f;
-            for (int o = 0; o < octaves; o++, px *= 2, py *= 2, weight *= 0.5f)
-            {
-                sum += Noise(u * px, v * py, px, py) * weight;
-                total += weight;
-            }
-            return sum / total;
-        }
-
-        /// <summary>Value noise that wraps every (px, py) cells, so the texture tiles.</summary>
-        static float Noise(float x, float y, int px, int py)
-        {
-            int ix = Mathf.FloorToInt(x), iy = Mathf.FloorToInt(y);
-            float fx = x - ix, fy = y - iy;
-            fx = fx * fx * (3f - 2f * fx);
-            fy = fy * fy * (3f - 2f * fy);
-            float H(int i, int j)
-            {
-                uint h = (uint)((i % px + px) % px * 374761393 + (j % py + py) % py * 668265263);
-                h = (h ^ (h >> 13)) * 1274126177u;
-                return (h ^ (h >> 16)) / (float)uint.MaxValue;
-            }
-            return Mathf.Lerp(Mathf.Lerp(H(ix, iy), H(ix + 1, iy), fx), Mathf.Lerp(H(ix, iy + 1), H(ix + 1, iy + 1), fx), fy);
+            string file = $"{Source}/{name}_{map}.jpg";
+            if (!File.Exists(file)) throw new FileNotFoundException($"{file} is missing; run ArtSource/fetch_surfaces.py.");
+            var full = new Texture2D(2, 2, TextureFormat.RGB24, true, true);
+            full.LoadImage(File.ReadAllBytes(file));
+            int mip = Mathf.RoundToInt(Mathf.Log(full.width / Size, 2f));
+            var pixels = full.GetPixels(mip);
+            Object.DestroyImmediate(full);
+            return pixels;
         }
     }
 }

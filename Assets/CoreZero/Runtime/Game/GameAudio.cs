@@ -4,58 +4,95 @@ using UnityEngine;
 namespace CoreZero
 {
     /// <summary>
-    /// Synthesised sound effects (see the Audio table in ArtSource/REFERENCES.md), played from pooled
-    /// 3D sources. shortcut: Unity's stereo panning, no HRTF; add a spatializer plugin for elevation cues.
+    /// Every sound, played from pooled 3D sources. The recordings are Kenney's sci-fi and interface packs (CC0, see CREDITS.md);
+    /// each effect has its own recording, pitch and loudness.
+    /// shortcut: Unity's stereo panning, no HRTF; add a spatializer plugin for elevation cues.
     /// </summary>
     public class GameAudio
     {
-        const int Rate = 24000;
+        readonly struct Voice
+        {
+            public readonly string File;
+            public readonly float Pitch, Wander, Volume, Gap;
+            public readonly bool Everywhere;
+            public Voice(string file, float pitch = 1f, float volume = 1f, float wander = 0.05f, float gap = 0.07f, bool everywhere = false)
+            { File = file; Pitch = pitch; Volume = volume; Wander = wander; Gap = gap; Everywhere = everywhere; }
+        }
+
+        static Voice Of(FxKind kind)
+        {
+            switch (kind)
+            {
+                case FxKind.Tracer: return new Voice("laser_small_002", 1.15f, 0.35f, 0.12f);
+                case FxKind.Bolt: return new Voice("laser_small_000", 0.95f, 0.8f, 0.06f, 0.05f);
+                case FxKind.Arc: return new Voice("laser_retro_002", 0.8f, 0.4f, 0.15f, 0.15f);
+                case FxKind.Beam: return new Voice("laser_retro_000", 0.6f, 0.3f, 0.05f, 0.45f);
+                case FxKind.Burst: return new Voice("explosion_crunch_000", 1.05f, 0.55f, 0.15f);
+                case FxKind.Alarm: return new Voice("error_005", 0.9f, 0.7f, 0f, 0.5f, true);
+                case FxKind.Deploy: return new Voice("impact_metal_002", 0.8f, 0.9f);
+                case FxKind.Pickup: return new Voice("confirmation_001", 1.3f, 0.45f, 0.08f);
+                case FxKind.Hurt: return new Voice("low_frequency_explosion_001", 1f, 1f, 0.05f, 0.2f, true);
+                case FxKind.Breach: return new Voice("bong_001", 0.5f, 0.9f, 0f);
+                case FxKind.Click: return new Voice("click_001", 1f, 0.8f, 0.03f);
+                case FxKind.Shatter: return new Voice("glass_004", 0.9f, 0.9f, 0.12f);
+                case FxKind.Overload: return new Voice("force_field_004", 1.5f, 0.9f, 0.08f);
+                case FxKind.Crush: return new Voice("low_frequency_explosion_000", 1.2f, 1f, 0.08f);
+                case FxKind.Emp: return new Voice("force_field_000", 0.6f, 1f);
+                case FxKind.Deflect: return new Voice("impact_metal_000", 1.5f, 0.9f, 0.15f);
+                case FxKind.Slash: return new Voice("force_field_002", 1.6f, 1f);
+                case FxKind.Rail: return new Voice("laser_large_000", 0.8f, 1f);
+                case FxKind.Repulse: return new Voice("force_field_002", 1.1f, 0.7f);
+                case FxKind.Surge: return new Voice("maximize_005", 0.7f, 1f, 0f, 0.3f, true);
+                case FxKind.Siren: return new Voice("bong_001", 0.28f, 1f, 0f, 1f, true);
+                case FxKind.Alert: return new Voice("computer_noise_000", 0.7f, 0.7f, 0f, 1f, true);
+                case FxKind.Lock: return new Voice("toggle_001", 1.4f, 0.3f, 0.1f, 0.12f);
+                case FxKind.Hit: return new Voice("tick_001", 1.2f, 0.8f, 0.08f, 0.04f, true);
+                case FxKind.Lob: return new Voice("laser_large_003", 0.5f, 0.9f);
+                case FxKind.Nova: return new Voice("explosion_crunch_003", 0.75f, 1f);
+                case FxKind.Purge: return new Voice("thruster_fire_000", 0.9f, 1f, 0f, 1f, true);
+                case FxKind.Jam: return new Voice("error_005", 0.5f, 0.8f, 0f, 1f, true);
+                case FxKind.Pick: return new Voice("confirmation_003", 0.9f, 0.9f, 0f, 0.1f, true);
+                case FxKind.Critical: return new Voice("error_005", 1.25f, 0.9f, 0f, 2f, true);
+                case FxKind.Fall: return new Voice("explosion_crunch_003", 0.5f, 1f, 0f, 1f, true);
+                case FxKind.Shatterfield: return new Voice("glass_004", 0.6f, 1f);
+                case FxKind.Rifle: return new Voice("laser_small_000", 1.45f, 0.6f, 0.08f, 0.04f);
+                case FxKind.Scatter: return new Voice("laser_large_003", 1.1f, 1f, 0.05f);
+                case FxKind.Pump: return new Voice("impact_metal_004", 1.2f, 0.9f, 0.05f, 0.03f);
+                default: throw new ArgumentOutOfRangeException(nameof(kind), kind, "no sound");
+            }
+        }
+
         readonly AudioSource[] sources = new AudioSource[20];
         readonly AudioClip[] clips;
+        readonly Voice[] voices;
         readonly float[] lastPlayed;
+        readonly AudioSource blade, well, beam, hum;
         int next;
+
+        public static AudioClip Clip(string name) => Resources.Load<AudioClip>("Sounds/" + name);
+        public static (string, float) Sounds(FxKind kind) => (Of(kind).File, Of(kind).Pitch);
 
         public GameAudio(Transform parent)
         {
-            var random = new System.Random(3);
-            float Noise() => (float)random.NextDouble() * 2f - 1f;
-            float low = 0f;
-            float Rumble(float k) => low += (Noise() - low) * k;
-            float Sine(float hz, float t) => Mathf.Sin(2f * Mathf.PI * hz * t);
-            float Sweep(float from, float to, float t, float length) => Sine(from + (to - from) * t / (2f * length), t);
-
-            clips = new AudioClip[Enum.GetValues(typeof(FxKind)).Length];
-            void Make(FxKind kind, float length, Func<float, float> wave) => clips[(int)kind] = Clip(kind.ToString(), length, wave);
-            Make(FxKind.Tracer, 0.09f, t => (Noise() * Mathf.Exp(-60f * t) + Sine(90f, t) * Mathf.Exp(-30f * t) + Noise() * Mathf.Exp(-900f * (t - 0.06f) * (t - 0.06f) * 8f) * 0.3f) * 0.45f);
-            Make(FxKind.Bolt, 0.18f, t => Sweep(1500f, 300f, t, 0.18f) * Mathf.Exp(-18f * t) * 0.5f);
-            Make(FxKind.Arc, 0.2f, t => Noise() * (Sine(150f, t) > 0.3f ? 1f : 0.15f) * Mathf.Exp(-12f * t) * 0.5f);
-            Make(FxKind.Beam, 0.55f, t => (Noise() * Mathf.Exp(-30f * t) + Sweep(2600f, 500f, t, 0.55f) * 0.4f + Sine(60f, t) * 0.5f) * Mathf.Exp(-6f * t) * 0.7f);
-            Make(FxKind.Burst, 0.6f, t => (Rumble(0.12f) * 2.5f + Noise() * Mathf.Exp(-40f * t)) * Mathf.Exp(-6f * t) * 0.6f);
-            Make(FxKind.Alarm, 0.9f, t => Mathf.Sign(Sine(t % 0.45f < 0.22f ? 740f : 555f, t)) * 0.18f);
-            Make(FxKind.Deploy, 0.35f, t => (Sine(110f, t) * Mathf.Exp(-14f * t) + Noise() * Mathf.Exp(-60f * t) * 0.5f + Sine(880f, t) * Mathf.Exp(-22f * (t - 0.18f) * (t - 0.18f) * 30f) * 0.25f) * 0.7f);
-            Make(FxKind.Pickup, 0.2f, t => Sine(t < 0.07f ? 1320f : 1760f, t) * Mathf.Exp(-14f * t) * 0.35f);
-            Make(FxKind.Hurt, 0.5f, t => (Sine(55f, t) + Rumble(0.05f) * 3f) * Mathf.Exp(-7f * t) * 0.6f);
-            Make(FxKind.Click, 0.08f, t => (Sine(2200f, t) + Noise() * 0.6f) * Mathf.Exp(-110f * t) * 0.4f);
-            Make(FxKind.Breach, 1f, t => Mathf.Sign(Sine(220f, t)) * (Sine(3f, t) > 0f ? 0.18f : 0f));
-            lastPlayed = new float[clips.Length];
-
+            var kinds = (FxKind[])Enum.GetValues(typeof(FxKind));
+            voices = Array.ConvertAll(kinds, Of);
+            clips = Array.ConvertAll(voices, v => Clip(v.File));
+            lastPlayed = new float[kinds.Length];
             for (int i = 0; i < sources.Length; i++) sources[i] = Source(parent, "Sound " + i, 6f);
-
-            // Reactor hum: a whole number of cycles per second, so the loop is seamless.
-            var hum = Source(parent, "Reactor Hum", 8f);
-            hum.clip = Clip("Hum", 2f, t => (Sine(120f, t) + Sine(240f, t) * 0.4f + Sine(360f, t) * 0.2f) * (0.8f + 0.2f * Sine(1f, t)) * 0.25f);
-            hum.loop = true;
-            hum.volume = 0.6f;
-            if (Application.isPlaying) hum.Play();
-        }
-
-        static AudioClip Clip(string name, float length, Func<float, float> wave)
-        {
-            var data = new float[(int)(length * Rate)];
-            for (int i = 0; i < data.Length; i++) data[i] = Mathf.Clamp(wave(i / (float)Rate), -1f, 1f);
-            var clip = AudioClip.Create(name, data.Length, 1, Rate, false);
-            clip.SetData(data, 0);
-            return clip;
+            AudioSource Loop(string name, string file, float pitch, float full)
+            {
+                var source = Source(parent, name, full);
+                source.clip = Clip(file);
+                source.loop = true;
+                source.pitch = pitch;
+                source.volume = 0f;
+                if (Application.isPlaying) source.Play();
+                return source;
+            }
+            hum = Loop("Reactor Hum", "space_engine_low_000", 0.8f, 5f);
+            blade = Loop("Blade Hum", "engine_circular_000", 1.7f, 1f);
+            well = Loop("Stasis Hum", "engine_circular_000", 0.55f, 3f);
+            beam = Loop("Boss Beam", "space_engine_low_000", 1.9f, 10f);
         }
 
         static AudioSource Source(Transform parent, string name, float fullVolumeDistance)
@@ -70,19 +107,37 @@ namespace CoreZero
             return source;
         }
 
+        /// <summary>The sounds that go on for as long as something does. Swing is the blade's, in metres a second.</summary>
+        public void Humming(float dt, Vector3? bladeAt, float swing, Vector3? wellAt, Vector3? beamAt)
+        {
+            void Ease(AudioSource source, Vector3? at, float volume)
+            {
+                if (at.HasValue) source.transform.position = at.Value;
+                source.volume = Mathf.MoveTowards(source.volume, at.HasValue ? volume : 0f, dt * 4f);
+            }
+            Ease(hum, Vector3.zero, 0.35f);
+            Ease(blade, bladeAt, 0.3f + 0.1f * Mathf.Min(swing, 6f));
+            blade.pitch = Mathf.Lerp(blade.pitch, 1.7f + 0.12f * Mathf.Min(swing, 8f), dt * 12f);
+            Ease(well, wellAt, 0.5f);
+            Ease(beam, beamAt, 0.9f);
+        }
+
+        /// <summary>A menu is open.</summary>
+        public void Hush() { foreach (var source in new[] { hum, blade, well, beam }) source.volume = 0f; }
+
         public void Play(Fx fx)
         {
             int kind = (int)fx.Kind;
-            // Fences and the overdriven beam fire every tick, so give them a longer gap.
-            float gap = fx.Kind == FxKind.Beam ? 0.45f : fx.Kind == FxKind.Arc ? 0.15f : 0.07f;
-            if (!Application.isPlaying || Time.time - lastPlayed[kind] < gap) return;
+            var voice = voices[kind];
+            if (!Application.isPlaying || Time.time - lastPlayed[kind] < voice.Gap) return;
             lastPlayed[kind] = Time.time;
             var source = sources[next];
             next = (next + 1) % sources.Length;
             source.transform.position = fx.From;
-            // Station-wide alarms are heard everywhere.
-            source.spatialBlend = fx.Kind == FxKind.Alarm || fx.Kind == FxKind.Hurt ? 0f : 1f;
+            source.spatialBlend = voice.Everywhere ? 0f : 1f; // station-wide ones are heard everywhere
             source.clip = clips[kind];
+            source.volume = voice.Volume;
+            source.pitch = voice.Pitch * (1f + UnityEngine.Random.Range(-voice.Wander, voice.Wander));
             source.Play();
         }
     }

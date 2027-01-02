@@ -11,6 +11,7 @@ namespace CoreZero
         public float radius = 1f;
         public float tubeRadius = 0.4f;
         public Vector3 half = Vector3.one; // boxes only, axis aligned
+        public float chamfer; // InsideBox only: how much of the long edges is cut off at 45 degrees
         [Tooltip("Degrees per second about spinAxis. 0 = static.")]
         public float spinSpeed;
         public Vector3 spinAxis = Vector3.up;
@@ -76,6 +77,12 @@ namespace CoreZero
                     gap = d;
                     normal = Vector3.zero;
                     normal[axis] = q[axis] > 0f ? -1f : 1f;
+                }
+                float corner = chamfer > 0f ? Layout.Corner(q, half, chamfer) : float.MaxValue;
+                if (corner < gap)
+                {
+                    gap = corner;
+                    normal = new Vector3(-Mathf.Sign(q.x), -1f, 0f) * 0.70710678f;
                 }
                 return gap;
             }

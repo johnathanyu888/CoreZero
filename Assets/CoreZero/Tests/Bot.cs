@@ -7,10 +7,9 @@ namespace CoreZero.Tests
     /// <summary>A modest stand-in player. Between rounds it spends; with fight on, it also shoots once a second.</summary>
     static class Bot
     {
-        /// <summary>Weapon mounts on obstacle faces, the ones looking across the lanes and nearest the reactor first.</summary>
-        public static readonly (Vector3 at, Vector3 up)[] Mounts = Enumerable.Range(0, Layout.Obstacles.Length)
-            .SelectMany(i => new[] { new Vector3(-Mathf.Sign(Layout.Obstacles[i].Center.x), 0f, 0f), Vector3.back, Vector3.up, Vector3.forward }
-                .Select((up, face) => (at: Layout.Obstacles[i].Center + Vector3.Scale(up, Layout.Obstacles[i].Half), up, rank: face * 1000f + Layout.Obstacles[i].Center.z)))
+        /// <summary>Two seats on every hardpoint, nearest the reactor first.</summary>
+        public static readonly (Vector3 at, Vector3 up)[] Mounts = Layout.Hardpoints
+            .SelectMany(h => new[] { -0.75f, 0.75f }.Select(z => (at: h.At + Vector3.forward * z, up: h.Up, rank: h.At.z + (z > 0f ? 1000f : 0f))))
             .OrderBy(m => m.rank).Select(m => (m.at, m.up)).ToArray();
 
         public static void Act(Sim sim, TurretKind[] order, bool upgrade = true)
@@ -20,6 +19,7 @@ namespace CoreZero.Tests
             var hurt = sim.Turrets.FirstOrDefault(t => t.Health < sim.MaxHealth(t) * 0.6f);
             if (hurt != null) { sim.RepairTurret(hurt, 60f); return; }
             if (sim.Phase != Phase.Build) return;
+            if (sim.Pick(0)) return;
 
             // Width first (eight weapons), then a part for every other purchase.
             bool wantsPart = upgrade && sim.Turrets.Count >= 8;
@@ -60,11 +60,16 @@ namespace CoreZero.Tests
         /// <summary>The player flies to the enemy nearest the reactor and shoots it. Call about once a second.</summary>
         public static void Fight(Sim sim)
         {
-            var target = sim.Enemies.OrderBy(e => e.Remaining).FirstOrDefault();
+            var target = sim.Enemies.Where(e => !sim.Sealed(e)).OrderBy(e => e.Remaining).FirstOrDefault();
+            var gunNow = sim.Owned[(int)Gun.Scattergun] ? Gun.Scattergun : Gun.Sidearm;
+            var bomb = sim.Projectiles.FirstOrDefault(p => p.Bomb && p.Hostile && p.Position.magnitude < 24f);
+            if (bomb != null) { sim.Fire(gunNow, bomb.Position + Vector3.up * 1.5f, Vector3.down + bomb.Velocity / 60f); return; }
             if (target == null) return;
             var from = target.Position + Vector3.up * 2f;
             var gun = sim.Owned[(int)Gun.Scattergun] ? Gun.Scattergun : Gun.Sidearm;
             sim.Fire(gun, from, target.Position - from);
+            sim.Overclock();
+            if (sim.Enemies.Count(e => e.Position.y < Sim.PurgeTop) > 6) sim.Purge();
         }
     }
 }

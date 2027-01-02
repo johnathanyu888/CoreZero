@@ -6,7 +6,7 @@ using UnityEngine.SceneManagement;
 
 namespace CoreZero
 {
-    public enum Screen { Title, Pause, Settings, Controls, Results }
+    public enum Screen { Title, Launch, Pause, Settings, Controls, Results }
 
     /// <summary>The menu stack: point a controller and pull the trigger. The game is frozen while any screen is open.</summary>
     public class Menu
@@ -138,24 +138,25 @@ namespace CoreZero
             wasPressed[i] = pressed;
             if (pressed) blocked[i] = true;
 
-            float length = 1.6f;
+            bool shown = false; // no ray unless it lands on the screen
             Button over = null;
             if (new Plane(root.forward, root.position).Raycast(new Ray(from, direction), out float distance) && distance < 3f)
             {
-                length = distance;
                 Vector3 hit = from + direction * distance;
                 foreach (var b in buttons)
                 {
                     Vector3 local = b.Root.parent.InverseTransformPoint(hit) - b.Root.localPosition;
                     if (Mathf.Abs(local.x) < b.Size.x / 2f && Mathf.Abs(local.y) < b.Size.y / 2f) over = b;
                 }
+                Vector3 on = root.InverseTransformPoint(hit);
+                shown = Mathf.Abs(on.x) < 0.59f && Mathf.Abs(on.y) < 0.415f;
                 dots[i].position = hit;
                 dots[i].rotation = root.rotation;
             }
-            dots[i].gameObject.SetActive(length == distance);
-            lasers[i].enabled = true;
+            dots[i].gameObject.SetActive(shown && (over != null || Current != Screen.Controls)); // on a page of reading, never over the words
+            lasers[i].enabled = shown;
             lasers[i].SetPosition(0, from + direction * 0.06f);
-            lasers[i].SetPosition(1, from + direction * length);
+            lasers[i].SetPosition(1, from + direction * Mathf.Min(distance, 0.3f)); // a pointer at the hand and a dot on the screen: nothing crosses the words
 
             if (over == null) return;
             over.Hover = 1f;
@@ -204,18 +205,30 @@ namespace CoreZero
             var sim = defense.Sim;
             // Every screen is the same terminal, so moving between them only swaps what is on it.
             Ui.Terminal(root, 1.18f, 0.83f, Ui.Backdrop);
-            Ui.Box(root, 0f, -0.19f, 0.9f, 0.005f, 0f, Ui.Ink, 5);
+            if (Current != Screen.Controls) Ui.Box(root, 0f, -0.19f, 0.9f, 0.005f, 0f, Ui.Ink, 5);
             switch (Current)
             {
                 case Screen.Title:
                     Header("COREZERO", null);
                     Card("Controls", "controls", -0.31f, "CONTROLS", "HOW TO PLAY", () => Show(Screen.Controls));
-                    Card("Launch", "launch", 0f, "LAUNCH", "WAVES : " + Balance.Waves, Close);
+                    Card("Launch", "launch", 0f, "LAUNCH", "CHOOSE YOUR RUN", () => Show(Screen.Launch));
                     Card("Settings", "settings", 0.31f, "SETTINGS", "COMFORT + SOUND", () => Show(Screen.Settings));
                     Bar("Quit", 0f, 0.46f, "QUIT TO DESKTOP", Application.Quit);
                     break;
+                case Screen.Launch:
+                    var run = RunConfig.Saved();
+                    Header("LAUNCH", run.Mode == Mode.Sector ? "STANDARD SECTOR DEFENSE" : "ENDLESS OVERDRIVE");
+                    Picture("launch", run.Mode == Mode.Sector ? "SECTOR" : "ENDLESS", run.Mode == Mode.Sector ? $"{Balance.Waves} WAVES, 4 BOSSES" : "HOW FAR CAN YOU GO");
+                    Setting("mode", 0, "MODE", run.Mode == Mode.Sector ? "SECTOR" : "ENDLESS", "mode", 2);
+                    Setting("difficulty", 1, "DIFFICULTY", run.Difficulty.ToString().ToUpperInvariant(), "difficulty", 3);
+                    Setting("class", 2, "REACTOR CLASS", run.Class == ReactorClass.ArcTech ? "ARC-TECH" : run.Class.ToString().ToUpperInvariant(), "class", 3);
+                    Stat(3, "CLASS BONUS", RunConfig.Text(run.Class));
+                    Stat(4, "YOUR BEST", run.BestWave == 0 ? "NONE YET" : $"WAVE {run.BestWave}  /  {run.BestScore}");
+                    Bar("Deploy", 0f, 0.46f, "DEPLOY", () => Reload(true));
+                    BackArrow();
+                    break;
                 case Screen.Pause:
-                    Header("PAUSED", $"WAVE {sim.Wave} / {Balance.Waves}");
+                    Header("PAUSED", $"WAVE {Round(sim)}");
                     Card("Controls", "controls", -0.31f, "CONTROLS", "HOW TO PLAY", () => Show(Screen.Controls));
                     Card("Resume", "launch", 0f, "RESUME", $"WAVE : {sim.Wave}", Close);
                     Card("Settings", "settings", 0.31f, "SETTINGS", "COMFORT + SOUND", () => Show(Screen.Settings));
@@ -232,22 +245,15 @@ namespace CoreZero
                     BackArrow();
                     break;
                 case Screen.Controls:
-                    Header("CONTROLS", "HOW TO PLAY");
-                    Picture("controls", "HANDS", "ZERO GRAVITY");
-                    string[,] binds =
+                    Header("CONTROLS", "MENU BUTTON PAUSES");
+                    Tab(0, "MOVEMENT & COMBAT");
+                    Tab(1, "TURRETS & SHOP");
+                    for (int i = 0; i < 6; i++)
                     {
-                        { "GRIP", "push off, take, carry" }, { "HIP / SHOULDER", "draw gun or saber" },
-                        { "TRIGGER", "fire; light the saber" }, { "X / A", "wrist thruster" }, { "Y / B", "boost where you look" },
-                        { "BOTH STICKS", "click to brake; right turns" }, { "TOUCH BUTTON", "start round; detonate" },
-                        { "PLUG, THEN PART", "unwire before pulling" }, { "TWIST A KNOB", "targeting, shop pages" },
-                        { "HOLD A WEAPON", "repair it" }, { "THROW A CELL", "overdrive or mend core" }, { "MENU", "pause (or stick down)" },
-                    };
-                    for (int i = 0; i < binds.GetLength(0); i++)
-                    {
-                        float y = 0.215f - i * 0.0348f;
-                        Ui.Box(root, 0.156f, y, 0.588f, 0.031f, 0f, Ui.Row, 5);
-                        Ui.Text(root, binds[i, 0], 0.022f, -0.126f, y, Ui.TealBright, TextAlignmentOptions.Left);
-                        Ui.Text(root, binds[i, 1], 0.022f, 0.44f, y, Color.white, TextAlignmentOptions.Right);
+                        float y = 0.126f - i * 0.068f;
+                        Ui.Box(root, 0f, y, 0.9f, 0.059f, 0f, Ui.Row, 5);
+                        Ui.Text(root, Binds[tab, i, 0], 0.037f, -0.42f, y, Ui.TealBright, TextAlignmentOptions.Left);
+                        Ui.Text(root, Binds[tab, i, 1], 0.037f, 0.42f, y, Color.white, TextAlignmentOptions.Right);
                     }
                     BackArrow();
                     break;
@@ -255,15 +261,38 @@ namespace CoreZero
                     bool won = sim.Phase == Phase.Won;
                     Header(won ? "CORE SECURED" : "CORE LOST", "RUN REVIEW");
                     Picture("launch", won ? "VICTORY" : "DEFEAT", $"WAVE : {sim.Wave}");
-                    Stat(0, "WAVE REACHED", $"{sim.Wave} / {Balance.Waves}");
+                    Stat(0, "WAVE REACHED", Round(sim));
                     Stat(1, "WEAPONS STANDING", sim.Turrets.Count.ToString());
-                    Stat(2, "FLUX BANKED", sim.Flux.ToString());
-                    Stat(3, "REACTOR", Mathf.RoundToInt(100f * sim.Reactor / sim.ReactorMax) + "%");
+                    Stat(2, "AUGMENTS", sim.Augmented.ToString());
+                    Stat(3, "SCORE", sim.Score.ToString());
+                    Stat(4, "YOUR BEST", Best(sim, defense.Record));
                     Bar("Retry", -0.23f, 0.43f, "RETRY", () => Reload(true));
                     Bar("Main menu", 0.23f, 0.43f, "MAIN MENU", () => Reload(false));
                     break;
             }
         }
+
+        static int tab; // the page of CONTROLS that is open
+        static readonly string[,,] Binds =
+        {
+            {
+                { "GRIP", "push off, take, carry" }, { "X / A   Y / B", "wrist thrust   boost" }, { "STICKS", "turn   click to brake" },
+                { "HIP / SHOULDER", "grip there to draw" }, { "TRIGGER", "fire, or light the blade" }, { "OPEN HAND", "hold trigger to pull, then throw" },
+            },
+            {
+                { "POINT + TRIGGER", "buy or equip" }, { "TWIST A KNOB", "change targets or shop page" }, { "PLUG, THEN PART", "unwire, then pull it out" },
+                { "HOLD A WEAPON", "repair it" }, { "THROW A CELL", "overdrive, or mend the core" }, { "DECK BUTTONS", "deploy, overclock, purge" },
+            },
+        };
+
+        void Tab(int page, string title)
+        {
+            var button = Make("Tab" + page, new Vector2(0.444f, 0.052f), new Vector3(page == 0 ? -0.228f : 0.228f, 0.198f, -0.006f), () => { tab = page; Build(); age = 1f; });
+            Surface(button, "bar", (tab == page ? Ui.TealBright * 0.55f : Ui.Bar_).linear, 0.008f);
+            Ui.Text(button.Root, title, 0.028f, 0f, 0f, tab == page ? Color.white : Ui.White);
+        }
+
+        static string Round(Sim sim) => sim.Run.Mode == Mode.Sector ? $"{sim.Wave} / {Balance.Waves}" : sim.Wave.ToString();
 
         // Positions are measured from the Echo VR screens: one reference pixel is 1.27 mm.
         void Header(string title, string crumb) => Ui.Header(root, title, crumb, -0.42f, 0.45f, 0.275f);
@@ -285,8 +314,8 @@ namespace CoreZero
         {
             var card = Make(id, new Vector2(0.282f, 0.398f), new Vector3(x, 0.027f, -0.006f), press);
             Surface(card, art, Color.white, 0.026f);
-            Ui.Text(card.Root, title, 0.042f, 0f, -0.131f, Color.white);
-            Ui.Text(card.Root, note, 0.024f, 0f, -0.167f, Ui.Note);
+            Ui.Text(card.Root, title, 0.036f, 0f, -0.088f, Color.white);
+            Ui.Text(card.Root, note, 0.017f, 0f, -0.124f, Ui.White);
         }
 
         /// <summary>The same card, as a picture beside the rows.</summary>
@@ -294,8 +323,8 @@ namespace CoreZero
         {
             var node = Ui.Node("picture", root, new Vector3(-0.309f, 0.027f, -0.006f));
             Ui.Card(node, new Vector2(0.282f, 0.398f), art, Color.white, 0.026f);
-            Ui.Text(node, title, 0.042f, 0f, -0.131f, Color.white);
-            Ui.Text(node, note, 0.024f, 0f, -0.167f, Ui.Note);
+            Ui.Text(node, title, 0.036f, 0f, -0.088f, Color.white);
+            Ui.Text(node, note, 0.017f, 0f, -0.124f, Ui.White);
         }
 
         void Bar(string id, float x, float width, string text, Action press)
@@ -307,11 +336,15 @@ namespace CoreZero
 
         static float RowY(int row) => 0.199f - row * 0.07f;
 
+        /// <summary>The record as it stands now, this run included: never less than what you just did, even in a run that is not kept.</summary>
+        public static string Best(Sim sim, bool record) =>
+            $"WAVE {Mathf.Max(sim.Run.BestWave, sim.Wave)}  /  {Mathf.Max(sim.Run.BestScore, sim.Score)}" + (record ? "   <color=#59E0FF>NEW</color>" : "");
+
         void Stat(int row, string name, string value)
         {
             Ui.Box(root, 0.156f, RowY(row), 0.588f, 0.054f, 0f, Ui.Row, 5);
             Ui.Text(root, name, 0.026f, -0.12f, RowY(row), Color.white, TextAlignmentOptions.Left);
-            Ui.Text(root, value, 0.026f, 0.33f, RowY(row), Color.white);
+            Ui.Text(root, value, 0.026f, 0.44f, RowY(row), Color.white, TextAlignmentOptions.Right);
         }
 
         /// <summary>Black row, "name ◀ value ▶". The row and the right arrow step forward, the left arrow back.</summary>
@@ -327,7 +360,7 @@ namespace CoreZero
             var line = Make(id, new Vector2(0.588f, 0.054f), new Vector3(0.156f, RowY(row), -0.006f), Turn(1));
             Surface(line, "row", Ui.Row.linear, 0f);
             Ui.Text(line.Root, name, 0.026f, -0.276f, 0f, Color.white, TextAlignmentOptions.Left);
-            Ui.Text(line.Root, value, 0.026f, 0.174f, 0f, Color.white);
+            Ui.Text(line.Root, value, value.Length > 7 ? 0.021f : 0.026f, 0.174f, 0f, Color.white);
             // Volume is stored as steps of quietness, so its arrows run the other way.
             int direction = key == "quiet" ? -1 : 1;
             Arrow(id + "<", 0.156f + 0.082f, RowY(row), -1f, 0.024f, Ui.Note, Turn(-direction));
@@ -342,7 +375,7 @@ namespace CoreZero
         }
 
         /// <summary>The tall triangle left of the card goes back, as on the Echo screens.</summary>
-        void BackArrow() => Arrow("Back", -0.502f, 0.027f, -1f, 0.11f, Ui.Ink, Back);
+        void BackArrow() => Arrow("Back", -0.502f, 0.027f, -1f, 0.11f, Ui.TealBright, Back);
 
         void ApplySettings()
         {

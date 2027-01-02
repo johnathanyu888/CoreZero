@@ -1,23 +1,27 @@
 """Generates every CoreZero model from the traits in REFERENCES.md.
 Runs inside Blender (MCP or -b -P). Only touches datablocks prefixed CZ_ and the CoreZero scene."""
-import bpy, bmesh, math, random, sys
+import bpy, bmesh, math, os, random
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 
-OUT = "C:/Users/Khali/CoreZero/ArtSource/corezero_models.blend"
+OUT = os.environ.get("CZ_OUT", "C:/Users/Khali/CoreZero/ArtSource/corezero_models.blend")
+ONLY = os.environ.get("CZ_ONLY")  # comma-separated builders, so groups can be built side by side
 TAU = math.tau
 
-# colour, metallic, roughness, emission strength
-PALETTE = {
-    "Dark": ((0.008, 0.010, 0.016), 0.2, 0.7, 0), "Slate": ((0.022, 0.032, 0.050), 0.5, 0.5, 0),
-    "Alloy": ((0.30, 0.33, 0.37), 0.9, 0.32, 0), "White": ((0.62, 0.64, 0.66), 0.1, 0.45, 0),
-    "Rubber": ((0.035, 0.038, 0.042), 0.0, 0.85, 0), "Copper": ((0.55, 0.18, 0.05), 0.9, 0.35, 0),
-    "Gold": ((0.70, 0.42, 0.06), 1.0, 0.3, 0), "Hazard": ((0.75, 0.22, 0.0), 0.2, 0.5, 0),
-    "Cyan": ((0.16, 0.72, 0.79), 0, 0.4, 3), "Orange": ((1.0, 0.20, 0.0), 0, 0.4, 3),
-    "Red": ((1.0, 0.02, 0.07), 0, 0.4, 3), "Violet": ((0.25, 0.08, 1.0), 0, 0.4, 3),
-    "Plate": ((0.10, 0.115, 0.12), 0.3, 0.55, 0), "Plate2": ((0.045, 0.052, 0.057), 0.3, 0.6, 0), "Trim": ((0.26, 0.28, 0.29), 0.6, 0.4, 0),
-    "Steel": ((0.020, 0.060, 0.105), 0.4, 0.45, 0), "Lamp": ((0.82, 0.91, 0.92), 0, 0.4, 3),
-}
+# One palette, 60/30/10 (see REFERENCES.md): dark gunmetal, tactical grey, and cyan (yours) against red and amber (danger).
+# Mirrors ArenaBuilder.Palette, which is what the game shows. sRGB hex, metallic, roughness, emission strength.
+def _linear(code):
+    return tuple(((c / 255 + 0.055) / 1.055) ** 2.4 for c in bytes.fromhex(code))
+
+
+PALETTE = {name: (_linear(code), metal, rough, emit) for name, code, metal, rough, emit in (
+    ("Dark", "14181E", 0.3, 0.7, 0), ("Slate", "2E3540", 0.75, 0.4, 0), ("Alloy", "6F7883", 0.85, 0.38, 0),
+    ("White", "4A525D", 0.6, 0.5, 0), ("Rubber", "121417", 0.0, 0.9, 0), ("Polymer", "1E2228", 0.0, 0.8, 0),
+    ("Copper", "6E5F52", 0.85, 0.42, 0), ("Gold", "6A717B", 0.85, 0.4, 0), ("Hazard", "8A4A10", 0.1, 0.65, 0),
+    ("Cyan", "0CB4E6", 0, 0.4, 3.6), ("Orange", "FF7A0A", 0, 0.4, 4.5), ("Red", "FF1414", 0, 0.4, 5),
+    ("Plate", "343B46", 0.35, 0.65, 0), ("Plate2", "262C36", 0.3, 0.7, 0), ("Trim", "4C5561", 0.7, 0.5, 0),
+    ("Steel", "2A323E", 0.7, 0.5, 0), ("Lamp", "DCEBF5", 0, 0.4, 5),
+    ("Warm", "FFC48A", 0, 0.4, 2.2), ("Cool", "BFE4FF", 0, 0.4, 2.2), ("Grate", "2A323E", 0.8, 0.5, 0), ("Carbon", "1B1F25", 0.2, 0.45, 0), ("Trench", "2FA8D8", 0, 0.4, 0.9))}
 MAT_INDEX = {name: i for i, name in enumerate(PALETTE)}
 
 
@@ -53,8 +57,11 @@ class Part:
         self.bm = bmesh.new()
 
     def _add(self, tmp, matrix, mat, bevel=0.0):
+        worn = tmp.faces.layers.int.new("worn")  # chamfer faces: the engine shows them as bare, polished metal
         if bevel > 0:
-            bmesh.ops.bevel(tmp, geom=tmp.edges[:], offset=bevel, segments=1, affect="EDGES", profile=0.5)
+            hard = [e for e in tmp.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > 0.7]
+            for f in bmesh.ops.bevel(tmp, geom=hard, offset=bevel, segments=1, affect="EDGES", profile=0.5)["faces"]:
+                f[worn] = 1 if bevel <= 0.012 else 0  # a wide bevel is shape, not wear
         bmesh.ops.transform(tmp, matrix=matrix, verts=tmp.verts)
         for f in tmp.faces:
             f.material_index = MAT_INDEX[mat]
@@ -71,7 +78,9 @@ class Part:
         m = matrix or Matrix.Translation(at) @ Matrix.Rotation(rot[2], 4, "Z") @ Matrix.Rotation(rot[1], 4, "Y") @ Matrix.Rotation(rot[0], 4, "X")
         self._add(t, m, mat, min(bevel, min(size) * 0.3))
 
-    def cyl(self, r, depth, at=(0, 0, 0), mat="Slate", axis=(0, 0, 1), r2=None, seg=24, caps=True, bevel=0.0):
+    def cyl(self, r, depth, at=(0, 0, 0), mat="Slate", axis=(0, 0, 1), r2=None, seg=24, caps=True, bevel=None):
+        if bevel is None:  # no razor-sharp rims
+            bevel = min(0.01, min(r, r2 or r) * 0.15, depth * 0.2) if caps and seg > 8 else 0
         t = bmesh.new()
         bmesh.ops.create_cone(t, cap_ends=caps, segments=seg, radius1=r, radius2=r if r2 is None else r2, depth=depth)
         q = Vector((0, 0, 1)).rotation_difference(Vector(axis).normalized())
@@ -79,12 +88,12 @@ class Part:
 
     def rod(self, a, b, r, mat="Alloy", seg=8, r2=None):
         a, b = Vector(a), Vector(b)
-        self.cyl(r, (b - a).length, (a + b) / 2, mat, b - a, r2, seg)
+        self.cyl(r, (b - a).length, (a + b) / 2, mat, b - a, r2, seg, bevel=0)
 
-    def sphere(self, r, at=(0, 0, 0), mat="Slate", sub=3, scale=(1, 1, 1)):
+    def sphere(self, r, at=(0, 0, 0), mat="Slate", sub=3, scale=(1, 1, 1), bevel=0.0):  # sub=1 with a bevel: a cut stone
         t = bmesh.new()
         bmesh.ops.create_icosphere(t, subdivisions=sub, radius=r)
-        self._add(t, Matrix.Translation(at) @ Matrix.Diagonal((*scale, 1)), mat)
+        self._add(t, Matrix.Translation(at) @ Matrix.Diagonal((*scale, 1)), mat, bevel)
 
     def torus(self, R, r, at=(0, 0, 0), mat="Alloy", axis=(0, 0, 1), seg=48, sides=8, arc=TAU):
         t = bmesh.new()
@@ -113,11 +122,90 @@ class Part:
                 t.faces.new((a[i], a[(i + 1) % seg], b[(i + 1) % seg], b[i]))
         self._add(t, Matrix.Translation(at), mat)
 
+    def prism(self, profile, width, mat="Slate", x=0.0, bevel=0.004, taper=1.0, matrix=None):
+        """A side profile given as (y, z) points, extruded across x: armour, receivers, wedges. Convex or not.
+        taper narrows the ends towards the profile's middle, for a faceted flank."""
+        t = bmesh.new()
+        mid = Vector((0, sum(q[0] for q in profile) / len(profile), sum(q[1] for q in profile) / len(profile)))
+        sides = [(-width / 2, taper), (width / 2, taper)] if taper == 1.0 else [(-width / 2, taper), (-width * 0.3, 1.0), (width * 0.3, 1.0), (width / 2, taper)]
+        rings = [[t.verts.new((x + dx, mid.y + (y - mid.y) * k, mid.z + (z - mid.z) * k)) for y, z in profile] for dx, k in sides]
+        n = len(profile)
+        for a, b in zip(rings, rings[1:]):
+            for i in range(n):
+                t.faces.new((a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]))
+        t.faces.new(rings[0])
+        t.faces.new(rings[-1])
+        bmesh.ops.recalc_face_normals(t, faces=t.faces)
+        self._add(t, matrix or Matrix.Identity(4), mat, bevel)
+
+    def loft(self, rings, mat="Polymer", seg=16, square=2.5, up=(0, 0, 1), right=None):
+        """A skin through (centre, half width, half height) rings with rounded-box sections: fingers, palms, sleeves."""
+        t = bmesh.new()
+        centres = [Vector(r[0]) for r in rings]
+        loops = []
+        for i, (c, rx, ry) in enumerate(rings):
+            along = (centres[min(i + 1, len(rings) - 1)] - centres[max(i - 1, 0)]).normalized()
+            across = along.cross(Vector(up)).normalized() if right is None else Vector(right)
+            top = across.cross(along).normalized()
+            loop = []
+            for k in range(seg):
+                a = TAU * k / seg
+                ca, sa = math.cos(a), math.sin(a)
+                loop.append(t.verts.new(Vector(c) + across * rx * math.copysign(abs(ca) ** (2 / square), ca) + top * ry * math.copysign(abs(sa) ** (2 / square), sa)))
+            loops.append(loop)
+        for a, b in zip(loops, loops[1:]):
+            for k in range(seg):
+                t.faces.new((a[k], a[(k + 1) % seg], b[(k + 1) % seg], b[k]))
+        t.faces.new(loops[0])
+        t.faces.new(loops[-1])
+        bmesh.ops.recalc_face_normals(t, faces=t.faces)
+        self._add(t, Matrix.Identity(4), mat)
+
+    def hull(self, sections, mat="Plate", cut=0.3, bevel=0.03):
+        """A cast shape along y through (y, half x, half z) sections with cut corners: pedestals, buttresses, hoods."""
+        t = bmesh.new()
+        loops = []
+        for y, a, b in sections:
+            c = min(a, b) * cut
+            loops.append([t.verts.new((x, y, z)) for x, z in ((a, b - c), (a - c, b), (c - a, b), (-a, b - c), (-a, c - b), (c - a, -b), (a - c, -b), (a, c - b))])
+        for q, r in zip(loops, loops[1:]):
+            for i in range(8):
+                t.faces.new((q[i], q[(i + 1) % 8], r[(i + 1) % 8], r[i]))
+        t.faces.new(loops[0])
+        t.faces.new(loops[-1])
+        bmesh.ops.recalc_face_normals(t, faces=t.faces)
+        self._add(t, Matrix.Identity(4), mat, bevel)
+
+    def lathe(self, profile, mat="Steel", seg=48, start=0.0, arc=TAU, bevel=0.0, matrix=None):
+        """A closed (radius, z) profile turned about z: bevelled rings, shrouds and, with arc, curved armour segments."""
+        t = bmesh.new()
+        full = arc >= TAU - 1e-4
+        rings = [[t.verts.new((q * math.cos(start + arc * i / seg), q * math.sin(start + arc * i / seg), z)) for q, z in profile] for i in range(seg if full else seg + 1)]
+        n = len(profile)
+        for i in range(seg):
+            a, b = rings[i], rings[(i + 1) % len(rings)]
+            for k in range(n):
+                t.faces.new((a[k], b[k], b[(k + 1) % n], a[(k + 1) % n]))
+        if not full:
+            t.faces.new(rings[0])
+            t.faces.new(rings[-1])
+        bmesh.ops.recalc_face_normals(t, faces=t.faces)
+        self._add(t, matrix or Matrix.Identity(4), mat, bevel)
+
+    def bolts(self, points, r=0.012, axis=(0, 0, 1), mat="Alloy"):
+        for at in points:
+            self.cyl(r, r * 1.1, at, mat, axis, seg=6, bevel=r * 0.15)
+
+    def vents(self, at, size, count, gap, step=(0, 1, 0), mat="Dark"):
+        """A run of dark cooling slots laid on a face."""
+        for k in range(count):
+            self.box(size, Vector(at) + Vector(step) * gap * (k - (count - 1) / 2), mat, bevel=0)
+
     def path(self, points, r, mat="Alloy", seg=8):
         for a, b in zip(points, points[1:]):
             self.rod(a, b, r, mat, seg)
 
-    def object(self, name, scene, mats, parent=None, at=(0, 0, 0), recalc=True):
+    def object(self, name, scene, mats, parent=None, at=(0, 0, 0), recalc=True, crisp=50):
         """Geometry was authored in model space; `at` becomes the pivot."""
         bmesh.ops.translate(self.bm, vec=-Vector(at), verts=self.bm.verts)
         if recalc:
@@ -127,7 +215,11 @@ class Part:
         self.bm.free()
         for m in mats:
             me.materials.append(m)
+        me.shade_smooth()
+        me.set_sharp_from_angle(angle=math.radians(crisp))  # by default 45 degree chamfers roll over, right angles stay crisp
         ob = bpy.data.objects.new("CZ_" + name, me)
+        weighted = ob.modifiers.new("Weighted normals", "WEIGHTED_NORMAL")
+        weighted.keep_sharp = True
         scene.collection.objects.link(ob)
         ob.location = at
         if parent:
@@ -138,13 +230,6 @@ class Part:
 
 
 # Blender convention here: +Z is up, -Y is forward (becomes Unity +Z).
-
-def basis(at, up):
-    """Frame lying on the shell at `at`: X right, Y up (towards `up`), Z into the arena."""
-    n = -at.normalized()
-    y = (up - n * up.dot(n)).normalized()
-    x = y.cross(n)
-    return Matrix((x, y, n)).transposed().to_4x4(), x, y, n
 
 
 # Hull copied from Lone Echo station interiors (see REFERENCES.md). A cube-sphere: no poles, so no ends or sides.
@@ -159,15 +244,27 @@ class Tile:
 
     def box(self, x, y, z, w, h, d, mat, turn=0.0):
         m = Matrix.Translation(self.point(x, y, z)) @ self.frame @ Matrix.Rotation(turn, 4, "Z")
-        self.part.box((w, h, d), matrix=m, mat=mat, bevel=0)
+        self.part.box((w, h, d), matrix=m, mat=mat, bevel=0.03 if min(w, h, d) > 0.15 else 0)
 
-    def rod(self, a, b, r, mat, seg=6):
+    def rod(self, a, b, r, mat, seg=8):
         self.part.rod(self.point(*a), self.point(*b), r, mat, seg)
 
     def ring(self, r, thick, z, mat, x=0.0, y=0.0, seg=24):
         pts = [(x + r * math.cos(TAU * i / seg), y + r * math.sin(TAU * i / seg), z) for i in range(seg + 1)]
         for a, b in zip(pts, pts[1:]):
             self.rod(a, b, thick, mat, 6)
+
+
+def m_plain(t, split):
+    """Clean armour plating: two or three big matte plates, thin seams, nothing else. The room's negative space."""
+    if split == 0:
+        t.box(0, 0, 0.08, 5.6, 5.6, 0.16, "Plate")
+    elif split == 1:
+        for y in (-1.42, 1.42):
+            t.box(0, y, 0.08, 5.6, 2.76, 0.16, "Plate")
+    else:
+        t.box(-1.0, 0, 0.08, 3.6, 5.6, 0.16, "Plate")
+        t.box(1.85, 0, 0.08, 1.96, 5.6, 0.16, "Plate2")
 
 
 def m_panel(t):  # layered access panel with vent slats
@@ -178,13 +275,6 @@ def m_panel(t):  # layered access panel with vent slats
     for x in (-2.0, 2.0):
         for y in (-2.0, 2.0):
             t.box(x, y, 0.2, 0.22, 0.22, 0.1, "Trim")
-    for k in range(9):  # hazard stripe along the foot
-        t.box(-1.6 + k * 0.4, -2.55, 0.14, 0.2, 0.34, 0.08, "Hazard" if k % 2 == 0 else "Dark")
-    for k in range(3):  # radiation-style triangle of marks
-        a = TAU * k / 3 + math.pi / 2
-        t.box(-0.9 + 0.3 * math.cos(a), 0.9 + 0.3 * math.sin(a), 0.27, 0.34, 0.14, 0.05, "Hazard", a + math.pi / 2)
-    for k in range(3):  # label lines
-        t.box(0.75, 1.3 - k * 0.3, 0.27, 1.3 - k * 0.3, 0.1, 0.05, "Trim")
 
 
 def m_brace(t):  # open bay with a steel cross brace
@@ -209,43 +299,6 @@ def m_pipes(t):  # pipe run with clamps and a cable tray
         t.box(1.5, -2.4 + k * 0.6, 0.23, 1.5, 0.12, 0.06, "Plate2")
 
 
-def m_rack(t):  # storage shelving on steel uprights
-    t.box(0, 0, 0.0, 4.8, 5.0, 0.08, "Plate2")
-    for x in (-2.3, 2.3):
-        t.box(x, 0, 0.42, 0.22, 5.4, 0.3, "Steel")
-    for row, y in enumerate((-1.9, -0.3, 1.3)):
-        t.box(0, y, 0.3, 4.6, 0.14, 0.55, "Trim")
-        for k in range(4):
-            x = -1.6 + k * 1.07
-            if (row + k) % 3:
-                t.box(x, y + 0.5, 0.28, 0.82, 0.8, 0.42, "Plate")
-                t.box(x, y + 0.5, 0.51, 0.5, 0.14, 0.05, "Hazard" if k == 1 else "Trim")
-            else:
-                for dx in (-0.22, 0.22):
-                    t.rod((x + dx, y + 0.1, 0.32), (x + dx, y + 1.0, 0.32), 0.19, "Trim", 8)
-
-
-def m_strip(t):  # framed pair of tall light strips
-    t.box(0, 0, 0.1, 3.4, 5.2, 0.2, "Plate")
-    for x in (-0.75, 0.75):
-        t.box(x, 0, 0.22, 0.62, 4.6, 0.08, "Dark")
-        t.box(x, 0, 0.28, 0.24, 4.0, 0.06, "Lamp")
-        for y in (-2.3, 2.3):
-            t.box(x, y, 0.32, 0.8, 0.3, 0.22, "Trim")
-    for k in range(7):
-        t.box(0, -1.8 + k * 0.6, 0.23, 0.4, 0.16, 0.07, "Plate2")
-
-
-def m_tall(t):  # teal status column behind bars, as beside the reactor there
-    t.box(0, 0, 0.08, 2.4, 5.4, 0.16, "Plate2")
-    t.box(0, 0, 0.19, 0.5, 4.4, 0.06, "Cyan")
-    for k in range(12):
-        t.box(0, -2.0 + k * 0.36, 0.24, 0.56, 0.05, 0.05, "Dark")
-    for x in (-0.95, 0.95):
-        t.rod((x, -2.8, 0.34), (x, 2.8, 0.34), 0.2, "Trim", 8)
-        t.box(x * 2.1, 0, 0.1, 0.9, 4.2, 0.2, "Plate")
-
-
 def m_hatch(t):  # round hatch ringed with light strips
     for r, thick, z, mat in ((2.75, 0.3, 0.2, "Plate"), (2.15, 0.16, 0.34, "Trim"), (1.35, 0.12, 0.2, "Plate2")):
         t.ring(r, thick, z, mat)
@@ -255,407 +308,95 @@ def m_hatch(t):  # round hatch ringed with light strips
         a = TAU * k / 4 + math.pi / 4
         arc = [(2.45 * math.cos(a + d), 2.45 * math.sin(a + d), 0.5) for d in (-0.3, -0.15, 0.0, 0.15, 0.3)]
         for p, q in zip(arc, arc[1:]):
-            t.rod(p, q, 0.09, "Lamp")
+            t.rod(p, q, 0.09, "Trim")
         b = a + math.pi / 4
         t.box(2.7 * math.cos(b), 2.7 * math.sin(b), 0.45, 0.8, 0.55, 0.3, "Trim", b)
-        t.box(1.5 * math.cos(b), 1.5 * math.sin(b), 0.3, 0.2, 0.2, 0.08, "Hazard", b)
+        t.box(1.5 * math.cos(b), 1.5 * math.sin(b), 0.3, 0.2, 0.2, 0.08, "Trim", b)
     t.ring(0.5, 0.08, 0.2, "Trim", seg=16)
     for k in range(4):
         a = TAU * k / 4
         t.rod((0, 0, 0.2), (1.3 * math.cos(a), 1.3 * math.sin(a), 0.2), 0.08, "Plate")
 
 
-# by distance from the face centre: LAYOUT[rows out][columns out]
-LAYOUT = ((m_hatch, m_rack, m_tall, m_pipes), (m_panel, m_brace, m_rack, m_pipes),
-          (m_strip, m_panel, m_brace, m_panel), (m_pipes, m_strip, m_pipes, m_brace))
-CELLS, RADIUS = 7, 28.75
-
-
 def reactor(scene, mats):
-    """After the Lone Echo reactor room: a gridded teal column in dark slabs, flanking pylons, one thin ring,
-    and a plinth with small amber lights (mirrored, since there is no floor in zero g)."""
+    """After the glass-column reactor chambers in REFERENCES.md: a plasma column in a glass cylinder between heavy cooling
+    manifolds, magnet rings turning round it. Modelled at 4 m; Glass, Plasma and Ring* get their own looks in Unity."""
     p = Part()
-    p.cyl(1.0, 4.8, mat="Cyan", seg=32)
-    for k in range(23):  # fine grid across the glow
-        p.torus(1.02, 0.018, (0, 0, -2.2 + k * 0.2), "Dark", seg=32, sides=4)
-    for i in range(24):
-        a = TAU * i / 24
-        p.rod((1.02 * math.cos(a), 1.02 * math.sin(a), -2.4), (1.02 * math.cos(a), 1.02 * math.sin(a), 2.4), 0.014, "Dark", 4)
-    for i in range(4):  # slim dark slabs splitting the column, pylons standing off it
-        a = TAU * i / 4
-        m = Matrix.Rotation(a, 4, "Z")
-        p.box((0.34, 0.2, 5.0), matrix=m @ Matrix.Translation((1.12, 0, 0)), mat="Dark", bevel=0.03)
-        for z in (-1.9, 1.9):
-            p.box((0.5, 0.62, 1.5), matrix=m @ Matrix.Translation((2.05, 0, z)), mat="Dark", bevel=0.06)
-            p.box((0.04, 0.12, 1.2), matrix=m @ Matrix.Translation((1.78, 0, z)), mat="Cyan", bevel=0)
-            p.box((0.3, 0.7, 0.2), matrix=m @ Matrix.Translation((2.05, 0, z * 0.52)), mat="Trim", bevel=0.03)
-            p.box((0.1, 0.1, 0.08), matrix=m @ Matrix.Translation((2.32, 0.18, z * 0.62)), mat="Hazard", bevel=0)
-    p.torus(3.15, 0.045, (0, 0, 0), "Cyan", seg=72, sides=6)
-    for i in range(4):
-        a = TAU * (i + 0.5) / 4
-        p.rod((1.0 * math.cos(a), 1.0 * math.sin(a), 0), (3.15 * math.cos(a), 3.15 * math.sin(a), 0), 0.035, "Trim", 6)
-    for sign in (-1, 1):  # plinths
-        for r, z, h, mat in ((2.35, 2.55, 0.22, "Plate2"), (2.05, 2.77, 0.24, "Plate"), (1.35, 3.02, 0.3, "Trim"), (0.7, 3.3, 0.3, "Plate2")):
-            p.cyl(r, h, (0, 0, sign * z), mat, seg=8, bevel=0.04)
-        p.torus(1.7, 0.05, (0, 0, sign * 2.92), "Steel")
-        p.rod((0, 0, sign * 3.4), (0, 0, sign * 3.95), 0.14, "Dark", 8)
-        p.sphere(0.2, (0, 0, sign * 3.78), "Dark", sub=2)
-        for i in range(16):
-            a = TAU * (i + 0.5) / 16
+    for s in (-1, 1):
+        for z, r, h, mat in ((2.15, 1.62, 0.5, "Steel"), (2.62, 2.05, 0.5, "Slate"), (3.1, 1.75, 0.46, "Steel"), (3.55, 1.35, 0.5, "Slate"), (3.95, 1.0, 0.4, "Steel")):
+            p.cyl(r, h, (0, 0, s * z), mat, seg=24, bevel=0.07)
+        p.torus(1.45, 0.045, (0, 0, s * 1.88), "Cyan", seg=64, sides=8)
+        for i in range(12):  # cooling fins and the pipes that feed them
+            a = TAU * i / 12
             m = Matrix.Rotation(a, 4, "Z")
-            p.box((0.12, 0.2, 0.06), matrix=m @ Matrix.Translation((2.26, 0, sign * 2.69)), mat="Hazard" if i % 4 == 0 else "Cyan", bevel=0)
-            p.box((0.5, 0.14, 0.12), matrix=m @ Matrix.Translation((1.75, 0, sign * 2.93)), mat="Dark", bevel=0)
-    coils = Part()
-    for i in range(8):  # pipes bowing from plinth to plinth, clamped at the middle
-        a = TAU * (i + 0.5) / 8
-        out = Vector((math.cos(a), math.sin(a), 0))
-        pts = [out * (2.1 + 1.3 * math.cos(th)) + Vector((0, 0, 2.6 * math.sin(th))) for th in (-math.pi / 2 + math.pi * k / 12 for k in range(13))]
-        coils.path(pts, 0.09, "Steel" if i % 2 else "Trim", seg=8)
-        coils.sphere(0.17, out * 3.4, "Dark", sub=1)
-        coils.sphere(0.07, out * 3.58, "Cyan", sub=1)
+            p.prism([(1.3, s * 3.5), (2.28, s * 2.95), (2.28, s * 2.3), (1.6, s * 2.05)], 0.12, "Plate", bevel=0.03, matrix=m)
+            if i % 3 == 0:
+                p.box((0.34, 0.5, 0.62), matrix=m @ Matrix.Translation((0, 2.2, s * 2.62)), mat="Trim", bevel=0.05)
+                p.box((0.16, 0.03, 0.06), matrix=m @ Matrix.Translation((0, 2.46, s * 2.62)), mat="Cyan", bevel=0.006)
+            else:
+                out = Vector((-math.sin(a), math.cos(a), 0))
+                p.path([out * 1.15 + Vector((0, 0, s * 3.9)), out * 1.75 + Vector((0, 0, s * 3.62)), out * 1.95 + Vector((0, 0, s * 3.1))], 0.075, "Alloy", 8)
+        p.cyl(1.0, 0.12, (0, 0, s * 1.86), "Alloy", seg=32, bevel=0.03)
+        p.cyl(0.34, 0.5, (0, 0, s * 1.62), "Alloy", r2=0.34, seg=24, bevel=0.03)
     root = p.object("Reactor", scene, mats)
-    coils.object("ReactorCoils", scene, mats, root)
-
-
-def repeater(scene, mats):
-    base = Part()
-    base.cyl(0.46, 0.22, (0, 0, 0.11), "Slate", seg=28, bevel=0.02)
-    base.cyl(0.36, 0.20, (0, 0, 0.32), "White", seg=28, bevel=0.02)
-    for i in range(10):
-        a = TAU * i / 10
-        base.box((0.06, 0.06, 0.12), (0.47 * math.cos(a), 0.47 * math.sin(a), 0.11), "Alloy", (0, 0, a))
-    broot = base.object("Repeater", scene, mats)
-
-    yaw = Part()  # trunnion arms
-    for x in (-0.30, 0.30):
-        yaw.box((0.08, 0.34, 0.46), (x, 0.04, 0.62), "White", bevel=0.03)
-        yaw.rod((x, -0.12, 0.42), (x, 0.20, 0.82), 0.025)
-        yaw.rod((x, 0.20, 0.42), (x, -0.12, 0.82), 0.025)
-    yaw.box((0.66, 0.36, 0.08), (0, 0.04, 0.42), "Slate")
-    yroot = yaw.object("Yaw", scene, mats, broot, (0, 0, 0.42))
-
+    t = Part()
+    for i in range(4):  # slim tie rods hold the two halves apart; on their own, as they must not cast bars of shadow
+        a = TAU * (i + 0.5) / 4
+        t.cyl(0.05, 3.9, (1.56 * math.cos(a), 1.56 * math.sin(a), 0), "Alloy", seg=12, bevel=0)
+    t.object("Rods", scene, mats, root)
     g = Part()
-    piv = 0.72
-    # tall radome: cylinder taller than the gun, rounded cap, sitting behind and above the barrels
-    g.cyl(0.24, 0.78, (0, 0.06, piv + 0.52), "White", seg=28, bevel=0.02)
-    g.sphere(0.24, (0, 0.06, piv + 0.91), "White", sub=4, scale=(1, 1, 0.85))
-    g.torus(0.245, 0.016, (0, 0.06, piv + 0.20), "Alloy")
-    g.box((0.16, 0.14, 0.20), (0.31, -0.02, piv + 0.42), "White", bevel=0.03)
-    g.cyl(0.06, 0.08, (0.31, -0.12, piv + 0.42), "Dark", (0, 1, 0))
-    g.box((0.40, 0.46, 0.20), (0, 0.02, piv), "Slate", bevel=0.04)
-    for k in range(6):  # rotary barrels
-        a = TAU * k / 6
-        x, z = 0.055 * math.cos(a), 0.055 * math.sin(a)
-        g.cyl(0.018, 0.82, (x, -0.60, piv + z), "Dark", (0, 1, 0), seg=8)
-    for y in (-0.62, -0.99):
-        g.torus(0.062, 0.02, (0, y, piv), "Alloy", (0, 1, 0), seg=18)
-    g.cyl(0.10, 0.20, (0, -0.26, piv), "Alloy", (0, 1, 0))
-    for k in range(9):  # ammunition belt
-        t = k / 8
-        g.box((0.09, 0.05, 0.035), (-0.24 - 0.05 * math.sin(t * math.pi), 0.0, piv - 0.34 + t * 0.34), "Gold", (0, t * 0.9, 0), 0.008)
-    g.box((0.10, 0.05, 0.015), (0.0, -0.23, piv + 0.11), "Cyan")
-    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
-
-
-def arc_pylon(scene, mats):
-    p = Part()
-    p.cyl(0.46, 0.16, (0, 0, 0.08), "Slate", seg=28, bevel=0.02)
-    pts = []
-    for i in range(121):  # flat spiral primary
-        t = i / 120
-        a = t * TAU * 4
-        r = 0.16 + 0.26 * t
-        pts.append((r * math.cos(a), r * math.sin(a), 0.20))
-    p.path(pts, 0.016, "Copper", seg=6)
-    p.cyl(0.11, 1.30, (0, 0, 0.85), "Copper", seg=20)  # column height ~6x diameter
-    for i in range(24):
-        p.torus(0.114, 0.008, (0, 0, 0.26 + i * 0.05), "Gold", seg=20, sides=4)
-    p.torus(0.34, 0.11, (0, 0, 1.58), "Alloy", seg=36, sides=12)
-    p.cyl(0.24, 0.05, (0, 0, 1.58), "Alloy", seg=28)
-    p.sphere(0.07, (0, 0, 1.68), "Violet", sub=2)
-    for i in range(3):
-        a = TAU * i / 3
-        p.rod((0.40 * math.cos(a), 0.40 * math.sin(a), 0.16), (0.13 * math.cos(a), 0.13 * math.sin(a), 0.55), 0.022, "White")
-    p.object("ArcPylon", scene, mats)
-
-
-def rail_lance(scene, mats):
-    base = Part()
-    base.cyl(0.44, 0.18, (0, 0, 0.09), "Slate", seg=24, bevel=0.02)
-    base.cyl(0.16, 0.40, (0, 0, 0.38), "Alloy", r2=0.12)
-    broot = base.object("RailLance", scene, mats)
-    yaw = Part()
-    for x in (-0.22, 0.22):
-        yaw.box((0.07, 0.30, 0.34), (x, 0, 0.68), "White", bevel=0.03)
-    yaw.box((0.50, 0.30, 0.08), (0, 0, 0.54), "Slate")
-    yroot = yaw.object("Yaw", scene, mats, broot, (0, 0, 0.54))
-    g = Part()
-    z = 0.76
-    for x in (-0.085, 0.085):
-        g.box((0.09, 2.40, 0.24), (x, -0.65, z), "Alloy", bevel=0.01)
-    g.box((0.08, 2.30, 0.04), (0, -0.65, z), "Cyan")
-    for i in range(9):  # evenly spaced clamp frames
-        y = 0.35 - i * 0.235
-        g.box((0.31, 0.04, 0.31), (0, y - 0.1, z), "Slate" if i % 2 else "White", bevel=0.025)
-    g.box((0.42, 0.55, 0.38), (0, 0.66, z), "Slate", bevel=0.06)  # breech block
-    g.box((0.30, 0.12, 0.26), (0, 0.98, z), "Dark", bevel=0.03)
-    for x in (-0.18, 0.18):
-        g.rod((x, 0.9, z - 0.14), (x, 0.2, z - 0.17), 0.03, "Copper")
-    g.object("Pitch", scene, mats, yroot, (0, 0, z))
-
-
-def aegis(scene, mats):
-    p = Part()
-    p.cyl(0.55, 0.10, (0, 0, 0.05), "Slate", seg=32, bevel=0.015)
-    p.torus(0.55, 0.03, (0, 0, 0.12), "Hazard")
-    for i in range(8):
-        a = TAU * i / 8
-        p.rod((0.48 * math.cos(a), 0.48 * math.sin(a), 0.10), (0.30 * math.cos(a), 0.30 * math.sin(a), 0.46), 0.028, "White")
-    p.cyl(0.36, 0.16, (0, 0, 0.50), "White", r2=0.46, seg=32)
-    # shallow dome tiled with hexagons
-    R, H = 0.46, 0.24
-    hex_r = 0.072
-    for q in range(-4, 5):
-        for r in range(-4, 5):
-            x, y = hex_r * 1.5 * q, hex_r * math.sqrt(3) * (r + q / 2)
-            d = math.hypot(x, y)
-            if d > R - hex_r * 0.7:
-                continue
-            h = 0.58 + H * (1 - (d / R) ** 2)
-            normal = Vector((2 * H * x / R ** 2, 2 * H * y / R ** 2, 1)).normalized()
-            p.cyl(hex_r * 0.93, 0.035, (x, y, h), "Cyan" if (q - r) % 5 == 0 else "Alloy", normal, seg=6)
-    p.torus(0.47, 0.022, (0, 0, 0.59), "Cyan", sides=5)
-    p.object("Aegis", scene, mats)
-
-
-def siphon(scene, mats):
-    p = Part()
-    p.cyl(0.40, 0.14, (0, 0, 0.07), "Slate", seg=24, bevel=0.02)
-    p.cyl(0.20, 0.22, (0, 0, 0.25), "Alloy")
-    p.tube(0.38, 0.31, 0.48, (0, 0, 0.60), "White")
-    p.cyl(0.34, 0.06, (0, 0, 0.38), "Dark", seg=32)
-    p.tube(0.31, 0.29, 0.44, (0, 0, 0.61), "Dark")
-    p.torus(0.35, 0.05, (0, 0, 0.85), "Alloy", sides=8)  # thick mouth rim
-    for i in range(20):
-        a = TAU * i / 20
-        p.cyl(0.016, 0.016, (0.35 * math.cos(a), 0.35 * math.sin(a), 0.898), "Dark", seg=8)
-    for i in range(3):  # three snare wires across the mouth
-        a = TAU * i / 3
-        b = a + TAU / 3
-        p.rod((0.30 * math.cos(a), 0.30 * math.sin(a), 0.80 - i * 0.04), (0.30 * math.cos(b), 0.30 * math.sin(b), 0.80 - i * 0.04), 0.009, "Cyan", 6)
-    for z in (0.46, 0.72):
-        p.tube(0.392, 0.378, 0.07, (0, 0, z), "Gold")
-    p.box((0.18, 0.16, 0.20), (0, -0.45, 0.62), "White", bevel=0.03)
-    p.cyl(0.055, 0.06, (0, -0.54, 0.62), "Dark", (0, 1, 0))
-    p.object("Siphon", scene, mats)
-
-
-def seed_pod(scene, mats):
-    p = Part()
-    w, h = 0.11, 0.16
-    p.box((w, w, h), mat="Slate", bevel=0.006)
-    for x in (-w / 2, w / 2):
-        for y in (-w / 2, w / 2):
-            p.box((0.016, 0.016, h + 0.03), (x, y, 0), "Alloy", bevel=0.003)
-    for side in range(4):
-        m = Matrix.Rotation(side * math.pi / 2, 4, "Z")
-        for cx in range(3):
-            for cz in range(5):
-                p.box((0.024, 0.004, 0.026), matrix=m @ Matrix.Translation(((cx - 1) * 0.027, w / 2 + 0.002, (cz - 2) * 0.029)), mat="Dark", bevel=0)
-    p.box((0.05, 0.05, 0.006), (0, 0, h / 2 + 0.004), "Cyan")
-    for x in (-0.03, 0.03):
-        p.rod((x, 0, h / 2), (x * 2.6, 0, h / 2 + 0.07), 0.0025, "Alloy", 6)
-    p.object("SeedPod", scene, mats)
+    g.cyl(1.38, 3.7, mat="Cyan", seg=64, caps=False, bevel=0)
+    g.object("Glass", scene, mats, root)
+    c = Part()
+    c.cyl(1.25, 3.4, mat="Cyan", seg=48, bevel=0)  # the volume Plasma.shader marches through
+    c.object("Plasma", scene, mats, root)
+    for name, r, z in (("RingA", 1.92, 1.12), ("RingB", 2.16, 0.0), ("RingC", 1.92, -1.12)):  # magnetic stators, slim so the plasma shows
+        q = Part()
+        q.lathe([(r - 0.07, z - 0.05), (r - 0.03, z - 0.08), (r + 0.06, z - 0.08), (r + 0.06, z + 0.08), (r - 0.03, z + 0.08), (r - 0.07, z + 0.05)], "Dark", 96)
+        q.lathe([(r - 0.085, z - 0.014), (r - 0.06, z - 0.014), (r - 0.06, z + 0.014), (r - 0.085, z + 0.014)], "Cyan", 96)
+        for i in range(8):  # a faceted armour shoe with a raised rib, then wound coil up to the next
+            a, w = TAU * i / 8, TAU / 13
+            q.lathe([(r + 0.0, z - 0.145), (r + 0.10, z - 0.145), (r + 0.17, z - 0.075), (r + 0.17, z + 0.075), (r + 0.10, z + 0.145), (r + 0.0, z + 0.145)], "Steel", 5, a, w, 0.012)
+            q.lathe([(r + 0.16, z - 0.022), (r + 0.20, z - 0.022), (r + 0.20, z + 0.022), (r + 0.16, z + 0.022)], "Trim", 4, a + w * 0.2, w * 0.6, 0.006)
+            for e in (0.1, 0.9):
+                q.bolts([((r + 0.14) * math.cos(a + w * e), (r + 0.14) * math.sin(a + w * e), z + s * 0.10) for s in (-1, 1)], 0.018, (math.cos(a + w * e), math.sin(a + w * e), 0), "Trim")
+            for k in range(7):
+                q.lathe([(r + 0.04, z - 0.105), (r + 0.095, z - 0.08), (r + 0.095, z + 0.08), (r + 0.04, z + 0.105)], "Copper", 1, a + w + (TAU / 8 - w) * (k + 0.25) / 7, TAU / 220)
+        q.object(name, scene, mats, root, crisp=25)
 
 
 def energy_cell(scene, mats):
+    """A throwable fuel canister: lit core behind a cage, grab collar at each end."""
     p = Part()
-    R = 0.15
-    for sign in (-1, 1):  # two shallow cones back to back
-        p.cyl(R * 0.93, 0.030, (0, 0, sign * 0.015), "Orange", (0, 0, sign), r2=R * 0.42, seg=32)
-        p.cyl(R * 0.30, 0.014, (0, 0, sign * 0.035), "Alloy", seg=24, bevel=0.004)
-    p.torus(R * 0.94, 0.014, mat="Alloy", seg=40, sides=10)
+    p.cyl(0.062, 0.19, mat="Cyan", seg=32, bevel=0)
+    for s in (-1, 1):
+        p.cyl(0.085, 0.045, (0, 0, s * 0.105), "Slate", seg=32, bevel=0.01)
+        p.cyl(0.060, 0.025, (0, 0, s * 0.138), "Alloy", seg=32, bevel=0.006)
+        p.torus(0.086, 0.006, (0, 0, s * 0.105), "Rubber", seg=40, sides=8)
+    for k in range(4):
+        a = TAU * k / 4
+        p.box((0.014, 0.030, 0.19), matrix=Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((0.076, 0, 0)), mat="Trim", bevel=0.004)
     p.object("EnergyCell", scene, mats)
 
 
 def flux(scene, mats):
+    """What you are paid in: a small cut shard in a hoop."""
     p = Part()
-    R, r, h = 0.07, 0.033, 0.04
-    t = bmesh.new()
-    n = 24
-    def pt(radius, i, z):
-        a = TAU * i / n
-        if radius == R:  # hexagonal outline
-            a6 = (a % (TAU / 6)) - TAU / 12
-            radius = R * math.cos(TAU / 12) / math.cos(a6)
-        return t.verts.new((radius * math.cos(a), radius * math.sin(a), z))
-    ob, ot = [pt(R, i, -h / 2) for i in range(n)], [pt(R, i, h / 2) for i in range(n)]
-    ib, it = [pt(r, i, -h / 2) for i in range(n)], [pt(r, i, h / 2) for i in range(n)]
-    for i in range(n):
-        j = (i + 1) % n
-        t.faces.new((ob[i], ob[j], ot[j], ot[i]))
-        t.faces.new((ot[i], ot[j], it[j], it[i]))
-        t.faces.new((it[i], it[j], ib[j], ib[i]))
-        t.faces.new((ib[i], ib[j], ob[j], ob[i]))
-    p._add(t, Matrix.Identity(4), "Alloy", 0.004)
+    p.cyl(0.032, 0.055, (0, 0, 0.0275), "Cyan", r2=0.002, seg=6, bevel=0)
+    p.cyl(0.002, 0.055, (0, 0, -0.0275), "Cyan", r2=0.032, seg=6, bevel=0)
+    p.torus(0.048, 0.005, mat="Alloy", seg=40, sides=8)
     p.object("Flux", scene, mats)
-
-
-def swarmer(scene, mats):
-    p = Part()
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            c = Vector((sx * 0.20, sy * 0.20, 0))
-            p.torus(0.17, 0.028, c, "Dark", seg=28, sides=8)
-            p.rod((0, 0, 0), c, 0.022, "Slate")
-            p.cyl(0.032, 0.06, c, "Alloy", seg=10)
-            for k in range(3):
-                a = TAU * k / 3 + sx
-                p.box((0.15, 0.028, 0.006), matrix=Matrix.Translation(c + Vector((0, 0, 0.03))) @ Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((0.072, 0, 0)), mat="Slate", bevel=0.002)
-    p.box((0.16, 0.22, 0.09), (0, 0, 0.02), "Slate", bevel=0.03)
-    p.box((0.11, 0.15, 0.04), (0, 0.02, 0.085), "Dark", bevel=0.012)
-    p.box((0.085, 0.06, 0.065), (0, -0.14, 0.04), "Dark", (-0.4, 0, 0), 0.012)
-    p.cyl(0.028, 0.02, (0, -0.175, 0.055), "Red", (0, 1, -0.4), seg=16)
-    p.box((0.05, 0.02, 0.012), (0, 0.115, 0.03), "Red")
-    p.object("Swarmer", scene, mats)
-
-
-def leech(scene, mats):
-    p = Part()
-    p.sphere(0.24, (0, 0.06, 0.09), "Dark", sub=3, scale=(0.85, 1.15, 0.40))  # teardrop abdomen
-    p.sphere(0.15, (0, -0.12, 0.13), "Slate", sub=2, scale=(0.85, 0.85, 0.42))  # scutum plate
-    p.box((0.10, 0.09, 0.06), (0, -0.27, 0.08), "Slate", bevel=0.015)
-    for s in (-1, 1):
-        p.path([(s * 0.03, -0.30, 0.08), (s * 0.05, -0.38, 0.07), (s * 0.012, -0.43, 0.05)], 0.012, "Alloy", seg=6)
-        p.sphere(0.022, (s * 0.06, -0.24, 0.12), "Red", sub=1)
-        for k, ang in enumerate((-55, -20, 18, 55)):  # four legs a side, splayed front to back
-            a = math.radians(ang)
-            d = Vector((s * math.cos(a), math.sin(a), 0))
-            root = Vector((s * 0.12, -0.14 + k * 0.085, 0.08))
-            knee = root + d * 0.17 + Vector((0, 0, 0.11))
-            shin = knee + d * 0.13 + Vector((0, 0, -0.09))
-            foot = shin + d * 0.08 + Vector((0, 0, -0.10))
-            p.rod(root, knee, 0.022, "Slate", 8, 0.017)
-            p.rod(knee, shin, 0.017, "Alloy", 8, 0.012)
-            p.rod(shin, foot, 0.012, "Alloy", 8, 0.003)
-            p.sphere(0.024, knee, "Dark", sub=1)
-    p.torus(0.10, 0.008, (0, 0.10, 0.175), "Red", seg=20, sides=4)
-    p.object("Leech", scene, mats)
-
-
-def breacher(scene, mats):
-    p = Part()
-    # low angular hull with sloped glacis
-    t = bmesh.new()
-    profile = [(-0.95, -0.18), (-0.70, -0.32), (0.85, -0.32), (0.95, 0.05), (0.75, 0.24), (-0.35, 0.24), (-0.95, 0.0)]
-    left = [t.verts.new((-0.55, y, z)) for y, z in profile]
-    right = [t.verts.new((0.55, y, z)) for y, z in profile]
-    t.faces.new(left)
-    t.faces.new(right)
-    for i in range(len(profile)):
-        j = (i + 1) % len(profile)
-        t.faces.new((left[i], left[j], right[j], right[i]))
-    bmesh.ops.recalc_face_normals(t, faces=t.faces)
-    bmesh.ops.bevel(t, geom=t.edges[:], offset=0.03, segments=1, affect="EDGES", profile=0.5)
-    p._add(t, Matrix.Identity(4), "Slate")
-    for s in (-1, 1):
-        for k in range(5):  # side skirt plates
-            p.box((0.08, 0.34, 0.30), (s * 0.63, -0.66 + k * 0.36, -0.17), "Dark", bevel=0.025)
-        for k in range(4):  # thrusters where the wheels would be
-            p.cyl(0.11, 0.10, (s * 0.68, -0.55 + k * 0.38, -0.34), "Alloy", (s, 0, -0.6), r2=0.07, seg=14)
-            p.cyl(0.06, 0.02, (s * 0.73, -0.55 + k * 0.38, -0.37), "Red", (s, 0, -0.6), seg=14)
-    p.box((0.46, 0.50, 0.18), (0, 0.18, 0.34), "Slate", bevel=0.05)  # remote turret
-    for x in (-0.07, 0.07):
-        p.cyl(0.03, 0.55, (x, -0.28, 0.35), "Dark", (0, 1, 0), seg=10)
-    p.rod((0.34, 0.6, 0.22), (0.34, 0.6, 0.75), 0.022, "Alloy")
-    p.box((0.14, 0.09, 0.10), (0.34, 0.6, 0.80), "Dark")
-    p.box((0.10, 0.012, 0.035), (0.34, 0.551, 0.80), "Red", bevel=0)
-    root = p.object("Breacher", scene, mats)
-    sh = Part()  # front shield, its own object so it can be cracked off
-    for x, tilt in ((-0.62, -0.42), (0, 0), (0.62, 0.42)):
-        y = -1.24 + abs(x) * 0.22
-        sh.box((0.60, 0.07, 1.05), (x, y, 0), "Alloy", (0, 0, tilt), 0.025)
-        sh.box((0.46, 0.02, 0.06), (x, y - 0.05, 0.40), "Red", (0, 0, tilt))
-        sh.box((0.46, 0.02, 0.06), (x, y - 0.05, -0.40), "Red", (0, 0, tilt))
-    sh.object("Shield", scene, mats, root)
-
-
-def disruptor(scene, mats):
-    p = Part()
-    p.sphere(0.42, mat="Slate", sub=4)
-    p.torus(0.425, 0.030, mat="Alloy", seg=40)  # seam flange
-    for i in range(24):
-        a = TAU * i / 24
-        p.sphere(0.018, (0.45 * math.cos(a), 0.45 * math.sin(a), 0), "Alloy", sub=1)
-    horns = [(0, 0, 1)] + [(math.cos(TAU * i / 5), math.sin(TAU * i / 5), 0.75) for i in range(5)] + [(math.cos(TAU * i / 4), math.sin(TAU * i / 4), -0.75) for i in range(4)]
-    for d in horns:
-        d = Vector(d).normalized()
-        p.cyl(0.065, 0.07, d * 0.43, "Alloy", d, seg=12)
-        p.cyl(0.038, 0.16, d * 0.53, "Dark", d, r2=0.022, seg=10)
-        p.sphere(0.030, d * 0.62, "Red", sub=1)
-    p.torus(0.06, 0.014, (0, 0, -0.47), "Alloy", (1, 0, 0), seg=16, sides=6)  # lifting eye
-    p.torus(0.34, 0.012, (0, 0, 0.255), "Violet", seg=36, sides=5)
-    p.object("Disruptor", scene, mats)
-
-
-def hijacker(scene, mats):
-    p = Part()
-    for z, r, mat in ((0.0, 0.48, "Slate"), (0.17, 0.40, "Dark")):  # two octagonal decks
-        p.cyl(r, 0.07, (0, 0, z), mat, seg=8, bevel=0.012)
-    for i in range(4):
-        a = TAU * i / 4 + TAU / 8
-        p.rod((0.3 * math.cos(a), 0.3 * math.sin(a), 0.03), (0.3 * math.cos(a), 0.3 * math.sin(a), 0.15), 0.025)
-    p.cyl(0.14, 0.11, (0, 0, 0.26), "Dark", seg=20, bevel=0.012)  # sensor puck
-    p.torus(0.142, 0.012, (0, 0, 0.27), "Red", sides=5)
-    p.sphere(0.05, (0, -0.47, 0.03), "Red", sub=2)
-    for s in (-1, 1):
-        for ang in (-48, 0, 48):
-            a = math.radians(ang)
-            d = Vector((s * math.cos(a), math.sin(a), 0))
-            hip = d * 0.46
-            knee = hip + d * 0.34 + Vector((0, 0, 0.32))
-            ankle = knee + d * 0.30 + Vector((0, 0, -0.34))
-            foot = ankle + d * 0.08 + Vector((0, 0, -0.34))
-            for joint in (hip, knee, ankle):  # servo blocks at each joint
-                p.box((0.13, 0.11, 0.11), joint, "Dark", (0, 0, a * s), 0.02)
-            p.rod(hip, knee, 0.042, "Alloy", 8, 0.038)
-            p.rod(knee, ankle, 0.038, "Slate", 8, 0.032)
-            p.rod(ankle, foot, 0.030, "Alloy", 8, 0.004)
-    p.object("Hijacker", scene, mats)
-
-
-def glove(scene, mats, side, name):
-    """side = 1 right, -1 left. Origin is the grip centre, fingers point forward (-Y)."""
-    p = Part()
-    p.sphere(0.05, (0, 0.035, 0), "White", sub=3, scale=(0.95, 1.05, 0.55))  # padded palm
-    for i in range(4):
-        x = side * (-0.033 + i * 0.022)
-        length = (0.95, 1.05, 1.0, 0.82)[i]
-        pts = [Vector((x, 0.0, 0.006)), Vector((x, -0.033 * length, 0.004)), Vector((x, -0.058 * length, -0.008)), Vector((x, -0.075 * length, -0.024))]
-        for k, (a, b) in enumerate(zip(pts, pts[1:])):
-            p.rod(a, b, 0.0115 - k * 0.0006, "White", 10)
-            p.torus(0.0115 - k * 0.0006, 0.0025, a, "Alloy" if k == 0 else "White", b - a, seg=10, sides=4)
-        p.sphere(0.0105, pts[-1], "Rubber", sub=2)
-    thumb = [Vector((-side * 0.038, 0.04, -0.004)), Vector((-side * 0.064, 0.012, -0.012)), Vector((-side * 0.070, -0.018, -0.026))]
-    p.rod(thumb[0], thumb[1], 0.0165, "White", 10)
-    p.rod(thumb[1], thumb[2], 0.0135, "White", 10)
-    p.sphere(0.0135, thumb[2], "Rubber", sub=2)
-    p.cyl(0.040, 0.06, (0, 0.10, 0), "White", (0, 1, 0), seg=24)
-    p.torus(0.046, 0.011, (0, 0.135, 0), "Alloy", (0, 1, 0), seg=28)  # wrist bearing ring
-    p.torus(0.047, 0.0025, (0, 0.152, 0), "Cyan", (0, 1, 0), seg=28, sides=4)
-    p.cyl(0.040, 0.075, (0, 0.185, 0), "White", (0, 1, 0), seg=24, r2=0.046)
-    p.box((0.042, 0.042, 0.010), (0, 0.04, 0.030), "Slate", bevel=0.003)
-    p.box((0.022, 0.022, 0.004), (0, 0.04, 0.037), "Cyan", bevel=0)
-    p.object(name, scene, mats)
 
 
 def handrail(scene, mats):
     p = Part()
     for x in (-0.34, 0.34):
-        p.cyl(0.022, 0.11, (x, 0, 0.055), "Alloy", seg=12)
-        p.cyl(0.04, 0.012, (x, 0, 0.006), "Alloy", seg=12)
+        p.cyl(0.022, 0.45, (x, 0, -0.115), "Alloy", seg=12)  # long enough to reach the plating behind
+        p.cyl(0.05, 0.02, (x, 0, -0.32), "Trim", seg=12)
     t = Part()
-    t.cyl(0.024, 0.80, (0, 0, 0.12), "Hazard", (1, 0, 0), seg=14, bevel=0.006)
+    t.cyl(0.024, 0.80, (0, 0, 0.12), "Alloy", (1, 0, 0), seg=14, bevel=0.006)
+    for x in (-0.3, 0.3):  # worn grip bands
+        t.cyl(0.026, 0.03, (x, 0, 0.12), "Trim", (1, 0, 0), seg=14, bevel=0)
     bmesh.ops.scale(t.bm, vec=(1, 1.45, 0.85), space=Matrix.Translation((0, 0, -0.12)), verts=t.bm.verts)  # flat-oval tube
     me = bpy.data.meshes.new("CZ_tmp")
     t.bm.to_mesh(me)
@@ -675,11 +416,14 @@ def bake_ao(scene, rays=20, reach=0.7):
     for ob in scene.collection.objects:
         me = ob.data
         bvh = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
+        reach = max(0.7, min(6.0, max(ob.dimensions) * 0.03))  # a hangar's corners are bigger than a console's
         colours = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
         cache = {}
+        worn = me.attributes.get("worn")
         for poly in me.polygons:
-            n = poly.normal
+            edge = float(worn.data[poly.index].value) if worn else 0.0
             for li in poly.loop_indices:
+                n = me.corner_normals[li].vector
                 co = me.vertices[me.loops[li].vertex_index].co
                 start = co.lerp(poly.center, 0.04) + n * 0.004
                 key = (me.loops[li].vertex_index, round(n.x, 1), round(n.y, 1), round(n.z, 1))
@@ -687,380 +431,632 @@ def bake_ao(scene, rays=20, reach=0.7):
                     hits = sum(1 for d in dirs if bvh.ray_cast(start, d if d.dot(n) > 0 else -d, reach)[0] is not None)
                     cache[key] = 1 - hits / rays
                 a = cache[key]
-                colours.data[li].color = (a, a, a, 1)
+                colours.data[li].color = (a, edge, 0, 1)
 
 
 # ---- Expansion units. Turret silhouettes after the CGTrader sci-fi turret collection sheet, enemies
 # ---- after its combat drone pack (see REFERENCES.md): shapes only, our own geometry.
 
-def turret_rig(name, scene, mats, sides=28):
-    """Shared plinth, yoke and pivots of the aimed frames; returns (yaw root, pivot height, pitch part)."""
-    base = Part()
-    base.cyl(0.46, 0.20, (0, 0, 0.10), "Slate", seg=sides, bevel=0.02)
-    base.cyl(0.30, 0.20, (0, 0, 0.30), "White", seg=sides, bevel=0.02)
-    base.torus(0.40, 0.022, (0, 0, 0.205), "Cyan", seg=40, sides=5)
-    broot = base.object(name, scene, mats)
+def turret_mount(scene, mats):
+    """What every aimed gun rides in: a motorised gimbal. A turntable on the downloaded foot carries one bevelled ring, open at the
+    top, with a geared motor drum at each trunnion. Axle at 0.72 m."""
+    root = Part()
+    root.cyl(0.24, 0.10, (0, 0, 0.17), "Dark", seg=32, bevel=0.008)
+    broot = root.object("TurretMount", scene, mats)
     yaw = Part()
-    yaw.box((0.60, 0.34, 0.08), (0, 0.04, 0.42), "Slate")
-    for x in (-0.30, 0.30):
-        yaw.box((0.09, 0.28, 0.40), (x, 0.04, 0.60), "White", bevel=0.03)
-        yaw.cyl(0.07, 0.11, (x, 0.02, 0.72), "Alloy", (1, 0, 0))
-    return yaw.object("Yaw", scene, mats, broot, (0, 0, 0.42)), 0.72, Part()
+    yaw.lathe([(0.02, 0.22), (0.27, 0.22), (0.27, 0.245), (0.215, 0.245), (0.215, 0.275), (0.02, 0.275)], "Dark", 48)
+    yaw.lathe([(0.225, 0.232), (0.285, 0.232), (0.285, 0.262), (0.265, 0.27), (0.225, 0.27)], "Trim", 48)
+    for k in range(24):  # slewing gear
+        yaw.box((0.016, 0.022, 0.030), matrix=Matrix.Rotation(TAU * k / 24, 4, "Z") @ Matrix.Translation((0.289, 0, 0.247)), mat="Trim", bevel=0.003)
+    yaw.lathe([(0.02, 0.27), (0.17, 0.27), (0.17, 0.295), (0.13, 0.33), (0.10, 0.33), (0.10, 0.40), (0.02, 0.40)], "Steel", 12, bevel=0.005)
+    for k in range(6):
+        yaw.prism([(0.095, 0.29), (0.165, 0.29), (0.095, 0.385)], 0.018, "Slate", bevel=0.003, matrix=Matrix.Rotation(TAU * (k + 0.5) / 6, 4, "Z"))
+    upright = Matrix.Translation((0, 0.01, 0.72)) @ Matrix.Rotation(math.pi / 2, 4, "X")  # the ring stands across the barrel
+    open_, span = math.radians(-215), math.radians(250)
+    yaw.lathe([(0.262, -0.055), (0.285, -0.075), (0.325, -0.075), (0.345, -0.05), (0.345, 0.05), (0.325, 0.075), (0.285, 0.075), (0.262, 0.055)], "Slate", 44, open_, span, matrix=upright)
+    yaw.lathe([(0.343, -0.026), (0.356, -0.020), (0.356, 0.020), (0.343, 0.026)], "Trim", 40, open_ + 0.15, span - 0.3, matrix=upright)
+    for k in range(25):  # teeth of the drive, let into the ring's flank
+        a = open_ + span * (k + 0.5) / 25
+        yaw.box((0.018, 0.012, 0.008), matrix=upright @ Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((0.305, 0, 0.078)), mat="Trim", bevel=0.002)
+    for s in (-1, 1):  # motor drums
+        side = Matrix.Translation((s * 0.305, 0.01, 0.72)) @ Matrix.Rotation(s * math.pi / 2, 4, "Y")
+        yaw.lathe([(0.01, -0.10), (0.045, -0.10), (0.045, -0.04), (0.095, -0.03), (0.105, 0.0), (0.105, 0.05), (0.085, 0.075), (0.01, 0.075)], "Steel", 28, bevel=0.005, matrix=side)
+        yaw.lathe([(0.01, 0.07), (0.045, 0.07), (0.04, 0.085), (0.01, 0.085)], "Dark", 24, matrix=side)
+        yaw.bolts([tuple(side @ Vector((0.068 * math.cos(TAU * k / 6), 0.068 * math.sin(TAU * k / 6), 0.078))) for k in range(6)], 0.008, (s, 0, 0), "Trim")
+    yaw.object("Yaw", scene, mats, broot, (0, 0, 0.42), crisp=28)
 
 
-def mortar(scene, mats):
-    yroot, piv, g = turret_rig("Mortar", scene, mats, 8)
-    aim = Vector((0, -0.62, 0.78))
-    o = Vector((0, 0.08, piv))
-    g.cyl(0.21, 0.66, o + aim * 0.20, "White", aim, seg=20, bevel=0.02)
-    for d, r in ((0.02, 0.235), (0.46, 0.235)):
-        g.torus(r, 0.035, o + aim * d, "Slate", aim, seg=24)
-    g.cyl(0.15, 0.02, o + aim * 0.535, "Dark", aim, seg=20)
-    g.torus(0.16, 0.014, o + aim * 0.545, "Cyan", aim, seg=24, sides=5)
-    g.sphere(0.22, o - aim * 0.14, "Slate", sub=3)
-    for x in (-0.17, 0.17):
-        g.rod(o + Vector((x, 0.10, -0.02)), o + aim * 0.32 + Vector((x, 0.05, 0)), 0.03)
-    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
+HALL = (60.0, 45.0, 120.0, 30.0)  # Layout.Half and Layout.Chamfer
+RISE = 9.0  # the hall's middle stands this much above the reactor: Layout.Center.y
+FRONT = HALL[2] - 7.2  # the near bulkhead's face, Layout.AlcoveFront from the hall's middle
+SILL = -5.0  # where the armour stops and the glass begins, from the hall's middle: 4 m above the reactor
+RIBS = (70.0, 30.0, -10.0, -50.0, -90.0)  # every 40 m, one over each arch of Layout.Portals
 
 
-def laser(scene, mats):
-    yroot, piv, g = turret_rig("Laser", scene, mats)
-    g.box((0.34, 0.44, 0.26), (0, 0.10, piv), "White", bevel=0.06)
-    g.cyl(0.10, 0.70, (0, -0.42, piv), "Alloy", (0, 1, 0), seg=16)
-    for k, y in enumerate((-0.30, -0.50, -0.70)):
-        g.torus(0.19 - k * 0.03, 0.028, (0, y, piv), "Slate", (0, 1, 0), seg=28)
-        g.torus(0.19 - k * 0.03, 0.008, (0, y - 0.03, piv), "Cyan", (0, 1, 0), seg=28, sides=4)
-    g.sphere(0.075, (0, -0.80, piv), "Cyan", sub=2, scale=(1, 0.7, 1))
-    for x in (-0.22, 0.22):
-        g.cyl(0.075, 0.38, (x, 0.18, piv + 0.04), "Dark", (0, 1, 0), seg=14, bevel=0.012)
-        g.torus(0.077, 0.01, (x, 0.12, piv + 0.04), "Cyan", (0, 1, 0), seg=16, sides=4)
-    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
+def section(d=0.0):
+    """The hall's section, d metres in from the hull, as (x, z) from the lower right corner over the vault to the lower left."""
+    X, Y, _, c = HALL
+    k = d * (math.sqrt(2) - 1)
+    right = [(X - d, d - Y), (X - d, Y - c - k), (X - c - k, Y - d)]
+    return right + [(-x, z) for x, z in reversed(right)]
 
 
-def missile(scene, mats):
-    yroot, piv, g = turret_rig("Missile", scene, mats)
-    g.cyl(0.09, 0.52, (0, 0.04, piv), "Alloy", (1, 0, 0))
-    for x in (-0.36, 0.36):
-        g.box((0.30, 0.62, 0.36), (x, -0.04, piv + 0.12), "White", bevel=0.035)
-        g.box((0.31, 0.10, 0.37), (x, 0.16, piv + 0.12), "Slate", bevel=0.01)
-        for cx in (-0.065, 0.065):
-            for cz in (0.035, 0.175):
-                g.cyl(0.052, 0.05, (x + cx, -0.355, piv + cz), "Dark", (0, 1, 0), seg=14)
-                g.sphere(0.034, (x + cx, -0.365, piv + cz), "Cyan", sub=1)
-    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
+def slab(p, poly, low, high, mat, bevel=0.05):
+    """A flat plate: an outline seen from above, as (x, y), between two heights."""
+    m = Matrix(((0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 0), (0, 0, 0, 1)))  # a prism runs along x; stand it on end
+    p.prism(poly, high - low, mat, x=(low + high) / 2, bevel=bevel, matrix=m)
 
 
-def flak(scene, mats):
-    yroot, piv, g = turret_rig("Flak", scene, mats)
-    g.box((0.42, 0.34, 0.34), (0, 0.06, piv), "Slate", bevel=0.05)
-    for x in (-0.11, 0.11):
-        for z in (-0.10, 0.10):
-            g.cyl(0.062, 0.42, (x, -0.28, piv + z), "Alloy", (0, 1, 0), seg=14)
-            g.cyl(0.092, 0.11, (x, -0.52, piv + z), "Dark", (0, 1, 0), r2=0.066, seg=14)
-            g.torus(0.092, 0.012, (x, -0.575, piv + z), "Cyan", (0, 1, 0), seg=18, sides=4)
-    for x in (-0.30, 0.30):
-        g.cyl(0.17, 0.12, (x * 0.95, 0.10, piv - 0.02), "White", (1, 0, 0), seg=20, bevel=0.015)
-    g.object("Pitch", scene, mats, yroot, (0, 0, piv))
+def clip(poly, a, b, c):
+    """The part of a polygon where a*x + b*z <= c."""
+    out = []
+    for q, r in zip(poly, poly[1:] + poly[:1]):
+        dq, dr = a * q[0] + b * q[1] - c, a * r[0] + b * r[1] - c
+        if dq <= 0:
+            out.append(q)
+        if dq * dr < 0:
+            t = dq / (dq - dr)
+            out.append((q[0] + (r[0] - q[0]) * t, q[1] + (r[1] - q[1]) * t))
+    return out
 
 
-def mine_layer(scene, mats):
-    p = Part()
-    p.cyl(0.46, 0.16, (0, 0, 0.08), "Slate", seg=6, bevel=0.02)
-    p.cyl(0.30, 0.34, (0, 0, 0.33), "White", seg=6, bevel=0.03)
-    p.cyl(0.34, 0.10, (0, 0, 0.55), "Slate", seg=6, bevel=0.015)
-    p.cyl(0.18, 0.26, (0, 0, 0.72), "Alloy", r2=0.10, seg=18)
-    p.sphere(0.10, (0, 0, 0.92), "Cyan", sub=2)
-    for i in range(6):
-        a = TAU * i / 6 + TAU / 12
-        c = Vector((0.33 * math.cos(a), 0.33 * math.sin(a), 0.70))
-        p.sphere(0.085, c, "Dark", sub=2)
-        p.torus(0.088, 0.012, c, "Cyan", seg=16, sides=4)
-        p.rod((c.x * 0.5, c.y * 0.5, 0.58), c, 0.018)
-    p.object("MineLayer", scene, mats)
+class Glazing:
+    """Window panes, with their own 0 to 1 coordinates so the shader can gather dust along the edges."""
+    def __init__(self):
+        self.bm = bmesh.new()
+        self.uv = self.bm.loops.layers.uv.new("UVMap")
 
+    def pane(self, points, uvs):
+        face = self.bm.faces.new([self.bm.verts.new(q) for q in points])
+        for loop, uv in zip(face.loops, uvs):
+            loop[self.uv].uv = uv
 
-def pulse(scene, mats):
-    p = Part()
-    p.cyl(0.46, 0.18, (0, 0, 0.09), "Slate", seg=24, bevel=0.02)
-    p.cyl(0.10, 0.90, (0, 0, 0.62), "Dark", seg=14)
-    for i in range(5):
-        z, r = 0.30 + i * 0.16, 0.34 - i * 0.045
-        p.torus(r, 0.045, (0, 0, z), "Copper", seg=36)
-        p.torus(r + 0.046, 0.009, (0, 0, z), "Cyan", seg=36, sides=4)
-    p.sphere(0.17, (0, 0, 1.17), "Alloy", sub=3)
-    p.torus(0.172, 0.016, (0, 0, 1.17), "Cyan", seg=28, sides=5)
-    for i in range(3):
-        a = TAU * i / 3
-        p.path([(0.44 * math.cos(a), 0.44 * math.sin(a), 0.16), (0.46 * math.cos(a), 0.46 * math.sin(a), 0.60), (0.22 * math.cos(a), 0.22 * math.sin(a), 1.02)], 0.028, "White")
-    p.object("Pulse", scene, mats)
-
-
-def drone_bay(scene, mats):
-    p = Part()
-    p.cyl(0.46, 0.14, (0, 0, 0.07), "Slate", seg=6, bevel=0.02)
-    p.tube(0.34, 0.26, 0.34, (0, 0, 0.31), "White", seg=6)
-    p.cyl(0.26, 0.05, (0, 0, 0.20), "Dark", seg=6)
-    p.torus(0.20, 0.016, (0, 0, 0.235), "Cyan", seg=30, sides=4)
-    for i in range(3):  # open petals
-        a = TAU * i / 3
-        out = Vector((math.cos(a), math.sin(a), 0))
-        p.box((0.10, 0.34, 0.46), out * 0.45 + Vector((0, 0, 0.62)), "White", (0, 0, a), 0.04)
-        p.rod(out * 0.30 + Vector((0, 0, 0.44)), out * 0.45 + Vector((0, 0, 0.62)), 0.026)
-        p.box((0.115, 0.05, 0.36), out * 0.45 + Vector((0, 0, 0.62)), "Cyan", (0, 0, a), 0.004)
-    p.object("DroneBay", scene, mats)
-
-
-def drone_prop(scene, mats):
-    p = Part()
-    p.sphere(0.11, mat="White", sub=3, scale=(1, 1, 0.6))
-    p.sphere(0.045, (0, -0.10, 0), "Cyan", sub=2)
-    for s in (-1, 1):
-        p.rod((s * 0.08, 0, 0), (s * 0.19, 0, 0), 0.018, "Slate")
-        p.torus(0.075, 0.014, (s * 0.24, 0, 0), "Alloy", seg=20, sides=5)
-        p.torus(0.075, 0.006, (s * 0.24, 0, 0.012), "Cyan", seg=20, sides=4)
-    p.object("Drone", scene, mats)
-
-
-def mine_prop(scene, mats):
-    p = Part()
-    p.sphere(0.17, mat="Slate", sub=2)
-    p.torus(0.175, 0.018, mat="Cyan", seg=24, sides=4)
-    for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
-        d = Vector(d)
-        p.cyl(0.028, 0.12, d * 0.20, "Alloy", d, r2=0.008, seg=8)
-    p.object("Mine", scene, mats)
-
-
-def core_band(scene, mats):
-    """Worn round a turret's plinth and tinted with its core colour."""
-    p = Part()
-    p.torus(0.50, 0.028, (0, 0, 0.05), "Cyan", seg=48, sides=6)
-    for i in range(4):
-        a = TAU * i / 4 + TAU / 8
-        p.sphere(0.055, (0.50 * math.cos(a), 0.50 * math.sin(a), 0.08), "Cyan", sub=1)
-    p.object("CoreBand", scene, mats)
-
-
-def dart(scene, mats):
-    p = Part()
-    p.cyl(0.11, 0.55, (0, -0.02, 0), "Slate", (0, -1, 0), r2=0.01, seg=6)
-    p.cyl(0.11, 0.16, (0, 0.33, 0), "Dark", (0, 1, 0), r2=0.07, seg=6)
-    p.sphere(0.06, (0, 0.43, 0), "Red", sub=2)
-    for s in (-1, 1):
-        p.box((0.34, 0.13, 0.018), (s * 0.20, 0.20, 0), "Alloy", (0, 0, -s * 0.6), 0.005)
-        p.box((0.05, 0.14, 0.022), (s * 0.34, 0.31, 0), "Red", (0, 0, -s * 0.6), 0.004)
-    p.box((0.014, 0.16, 0.20), (0, 0.22, 0.10), "Alloy", (-0.5, 0, 0), 0.004)
-    p.object("Dart", scene, mats)
-
-
-def splitter(scene, mats):
-    p = Part()
-    for i in range(3):
-        a = TAU * i / 3 + math.pi / 2
-        c = Vector((0.27 * math.cos(a), 0.27 * math.sin(a), 0))
-        p.sphere(0.34, c, "Slate", sub=3, scale=(1, 1, 0.85))
-        p.torus(0.345, 0.018, c, "Alloy", seg=32, sides=5)
-        p.sphere(0.075, c * 2.15, "Red", sub=2)
-    p.sphere(0.16, (0, 0, 0.26), "Red", sub=2)
-    p.torus(0.20, 0.03, (0, 0, 0.24), "Dark", seg=24)
-    p.object("Splitter", scene, mats)
-
-
-def carrier(scene, mats):
-    p = Part()
-    p.box((0.95, 1.70, 0.42), mat="Slate", bevel=0.16)
-    p.box((0.60, 1.20, 0.20), (0, 0.10, 0.27), "Dark", bevel=0.06)
-    p.box((0.50, 0.30, 0.24), (0, -0.62, 0.22), "Alloy", bevel=0.07)
-    p.box((0.36, 0.02, 0.07), (0, -0.78, 0.24), "Red")
-    for s in (-1, 1):
-        for y in (-0.45, 0.50):
-            c = Vector((s * 0.86, y, 0.04))
-            p.rod((s * 0.45, y, 0), c, 0.06, "Alloy")
-            p.torus(0.30, 0.05, c, "Dark", seg=32)
-            p.torus(0.30, 0.012, c + Vector((0, 0, 0.055)), "Red", seg=32, sides=4)
-            for k in range(3):
-                p.box((0.54, 0.05, 0.012), c, "Alloy", (0, 0, TAU * k / 6), 0.003)
-        for y in (-0.20, 0.20, 0.60):
-            p.box((0.03, 0.24, 0.14), (s * 0.48, y, -0.04), "Red", bevel=0.006)
-    p.object("Carrier", scene, mats)
-
-
-def mender(scene, mats):
-    p = Part()
-    p.sphere(0.20, mat="White", sub=3)
-    p.sphere(0.08, (0, -0.19, 0), "Red", sub=2)
-    p.torus(0.42, 0.045, (0, 0, 0), "Alloy", seg=40)
-    p.torus(0.42, 0.014, (0, 0, 0.05), "Red", seg=40, sides=4)
-    for i in range(4):
-        a = TAU * i / 4
-        d = Vector((math.cos(a), math.sin(a), 0))
-        p.rod(d * 0.18, d * 0.42, 0.03, "Slate")
-        p.path([tuple(d * 0.46), tuple(d * 0.56 + Vector((0, 0, 0.16))), tuple(d * 0.44 + Vector((0, 0, 0.28)))], 0.024, "White")
-        p.sphere(0.04, d * 0.44 + Vector((0, 0, 0.28)), "Red", sub=1)
-    p.box((0.05, 0.16, 0.02), (0, 0, 0.205), "Red", bevel=0.004)
-    p.box((0.16, 0.05, 0.02), (0, 0, 0.205), "Red", bevel=0.004)
-    p.object("Mender", scene, mats)
-
-
-def bomber(scene, mats):
-    p = Part()
-    p.sphere(0.30, mat="Dark", sub=3)
-    p.torus(0.30, 0.03, mat="Alloy", seg=32)
-    spikes = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
-    spikes += [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
-    for d in spikes:
-        d = Vector(d).normalized()
-        long = 0.34 if abs(d.x) + abs(d.y) + abs(d.z) < 1.1 else 0.22
-        p.cyl(0.085, long, d * (0.28 + long / 2), "Alloy", d, r2=0.008, seg=6)
-        p.torus(0.085, 0.016, d * 0.31, "Red", d, seg=14, sides=4)
-    p.sphere(0.11, (0, -0.27, 0), "Red", sub=2)
-    p.object("Bomber", scene, mats)
-
-
-def warden(scene, mats):
-    p = Part()
-    p.sphere(0.36, mat="White", sub=4)
-    p.torus(0.17, 0.05, (0, -0.33, 0), "Slate", (0, 1, 0), seg=28)
-    p.sphere(0.115, (0, -0.33, 0), "Red", sub=3)
-    p.torus(0.365, 0.022, mat="Dark", seg=40)
-    for i in range(3):  # floating shield plates
-        a = TAU * i / 3 + math.pi / 2
-        d = Vector((math.cos(a), 0, math.sin(a)))
-        rot = Matrix.Rotation(-a, 4, "Y")
-        p.box((0.20, 0.34, 0.50), matrix=Matrix.Translation(d * 0.70) @ rot, mat="Slate", bevel=0.07)
-        p.box((0.02, 0.20, 0.30), matrix=Matrix.Translation(d * 0.81) @ rot, mat="Red", bevel=0.004)
-        p.rod(d * 0.34, d * 0.60, 0.022, "Alloy")
-    p.object("Warden", scene, mats)
-
-
-def phantom(scene, mats):
-    p = Part()
-    p.sphere(0.20, mat="Dark", sub=3, scale=(0.8, 1.4, 0.45))
-    for s in (-1, 1):
-        pts = [(s * 0.12, -0.06, 0), (s * 0.40, 0.02, 0.02), (s * 0.62, 0.22, 0.04), (s * 0.70, 0.48, 0.05)]
-        for k in range(3):
-            a, b = Vector(pts[k]), Vector(pts[k + 1])
-            d = b - a
-            p.box((d.length * 1.15, 0.24 - k * 0.07, 0.03 - k * 0.006), matrix=Matrix.Translation((a + b) / 2) @ Matrix.Rotation(math.atan2(d.y, d.x), 4, "Z"), mat="Slate", bevel=0.008)
-        p.path(pts, 0.012, "Red", seg=5)
-        p.sphere(0.035, (s * 0.07, -0.22, 0.05), "Red", sub=1)
-    p.path([(0, 0.24, 0), (0, 0.55, -0.02), (0, 0.80, 0.02)], 0.022, "Alloy", seg=6)
-    p.object("Phantom", scene, mats)
-
-
-# ---- Pivot: box arena, obstacles and everything the player handles (references in REFERENCES.md).
-# Sizes here are Unity metres: Unity (x, y, z) is Blender (x, -z, y).
 
 def arena_box(scene, mats):
-    """The same station wall modules laid flat on a 24 x 18 x 60 m box, centred on its middle."""
-    p = Part()
-    modules = (m_panel, m_brace, m_pipes, m_rack, m_strip, m_tall, m_hatch)
-    rnd = random.Random(7)
-    X, Y, Z = 12.0, 9.0, 30.0
-    faces = []  # centre, right, up, inward, width, height
-    faces.append((Vector((-X, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1)), Vector((1, 0, 0)), 2 * Z, 2 * Y))
-    faces.append((Vector((X, 0, 0)), Vector((0, -1, 0)), Vector((0, 0, 1)), Vector((-1, 0, 0)), 2 * Z, 2 * Y))
-    faces.append((Vector((0, 0, -Y)), Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1)), 2 * X, 2 * Z))
-    faces.append((Vector((0, 0, Y)), Vector((-1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, -1)), 2 * X, 2 * Z))
-    faces.append((Vector((0, -Z, 0)), Vector((1, 0, 0)), Vector((0, 0, 1)), Vector((0, 1, 0)), 2 * X, 2 * Y))
-    faces.append((Vector((0, Z, 0)), Vector((-1, 0, 0)), Vector((0, 0, 1)), Vector((0, -1, 0)), 2 * X, 2 * Y))
-    for centre, right, up, n, w, h in faces:
-        p.box((w + 0.6, h + 0.6, 0.3), matrix=Matrix.Translation(centre - n * 0.2) @ Matrix((right, up, n)).transposed().to_4x4(), mat="Dark", bevel=0)
-        cols, rows = int(w // 6), int(h // 6)
-        for i in range(cols):
-            for j in range(rows):
-                at = centre + right * (-w / 2 + 3 + 6 * i) + up * (-h / 2 + 3 + 6 * j)
-                t = Tile(p, at, right, up, n)
-                modules[rnd.randrange(len(modules))](t)
-        for i in range(cols + 1):  # ribs between modules
-            Tile(p, centre + right * (-w / 2 + 6 * i), right, up, n).box(0, 0, 0.25, 0.3, h, 0.3, "Steel")
-        for j in range(rows + 1):
-            Tile(p, centre + up * (-h / 2 + 6 * j), right, up, n).box(0, 0, 0.2, w, 0.22, 0.2, "Plate")
-    p.object("ArenaBox", scene, mats, recalc=True)
+    """An orbital hangar 120 x 90 x 240 m. Below, a deep industrial pit between armoured walls (ArenaBuilder.Plating hangs the
+    bulkhead modules on them); above, a vault of glass in wide spans between five great ribs. After the hangars in REFERENCES.md."""
+    p, g = Part(), Glazing()
+    X, Y, Z, C = HALL
+    across = Matrix.Rotation(math.pi / 2, 4, "Z")  # a prism's profile then lies in the hall's section
+    wall = lambda y: Matrix.Translation((0, y, 0)) @ across
+    along = Vector((0, 1, 0))
 
+    def face(a, b):
+        """A strip of the section from a to b: its middle, the way up it, the way into the hall, and its width."""
+        up = Vector((b[0] - a[0], 0, b[1] - a[1]))
+        wide = up.length
+        up.normalize()
+        mid = Vector(((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2))
+        n = along.cross(up)
+        return mid, up, n if n.dot(mid) < 0 else -n, wide
 
-def block(scene, mats, half, name):
-    """A floating obstacle: flat panelled faces (weapons bolt to them) inside lit edge rails."""
-    hx, hy, hz = half[0], half[2], half[1]  # Blender half sizes
-    p = Part()
-    p.box((2 * hx - 0.06, 2 * hy - 0.06, 2 * hz - 0.06), mat="Slate", bevel=0.05)
-    h = (hx, hy, hz)
-    for axis in range(3):
-        u, v = [a for a in range(3) if a != axis]
+    def window(a, b, y, run, cols):
+        """One span of glass between two ribs: a pane in every light, and only a slim mullion between."""
+        mid, up, n, wide = face(a, b)
+        frame = Matrix((up, along, n)).transposed().to_4x4()
+        at = mid + along * y
+        for e in (-1, 1):
+            p.box((0.7, run, 1.1), matrix=Matrix.Translation(at + up * e * (wide / 2 - 0.2) - n * 0.1) @ frame, mat="Steel", bevel=0.16)
+        for k in range(1, cols):
+            p.box((wide, 0.34, 0.8), matrix=Matrix.Translation(at + along * run * (k / cols - 0.5) - n * 0.12) @ frame, mat="Steel", bevel=0.1)
+        for c in range(cols):
+            g.pane([at + up * wide * (v - 0.5) + along * run * (u - 0.5 * cols) / cols - n * 0.15 for u, v in ((c, 0), (c + 1, 0), (c + 1, 1), (c, 1))], ((0, 0), (1, 0), (1, 1), (0, 1)))
+
+    foot, shoulder, crown = section()[:3]
+    edges = [FRONT, *RIBS, -Z]
+    for a, b in zip(edges, edges[1:]):
+        y, run, cols = (a + b) / 2, a - b, 2 if a - b > 35 else 1
         for s in (-1, 1):
-            size = [0, 0, 0]
-            size[axis], size[u], size[v] = 0.04, 2 * h[u] - 0.5, 2 * h[v] - 0.5
-            at = [0, 0, 0]
-            at[axis] = s * (h[axis] - 0.025)
-            p.box(tuple(size), tuple(at), "Plate", bevel=0.008)
-    for axis in range(3):  # edge rails, one lamp strip down each
-        u, v = [a for a in range(3) if a != axis]
-        for su in (-1, 1):
-            for sv in (-1, 1):
-                size = [0.16, 0.16, 0.16]
-                size[axis] = 2 * h[axis] + 0.04
-                at = [0, 0, 0]
-                at[u], at[v] = su * (h[u] - 0.06), sv * (h[v] - 0.06)
-                p.box(tuple(size), tuple(at), "Trim", bevel=0.03)
-                size = [0.035, 0.035, 0.035]
-                size[axis] = max(0.1, 2 * h[axis] - 0.7)
-                at[u], at[v] = su * (h[u] + 0.022), sv * (h[v] - 0.06)
-                p.box(tuple(size), tuple(at), "Cyan", bevel=0)
-    for sx in (-1, 1):  # corner blocks
-        for sy in (-1, 1):
-            for sz in (-1, 1):
-                p.box((0.28, 0.28, 0.28), (sx * (hx - 0.09), sy * (hy - 0.09), sz * (hz - 0.09)), "Dark", bevel=0.07)
-    p.object(name, scene, mats)
+            side = lambda q: (q[0] * s, q[1])
+            window(side((X, SILL)), side(shoulder), y, run, cols)
+            window(side(shoulder), side(crown), y, run, cols)
+            window(side(crown), side((2.6, Y)), y, run, cols)
+            # The lower wall: a dark backing for the modules, a sill you could walk on, a service gallery and its conduits.
+            p.box((0.4, run, 40.4), (s * (X + 0.3), y, (SILL - Y) / 2), "Dark", bevel=0)
+            p.box((2.6, run, 0.9), (s * (X - 1.0), y, SILL - 0.3), "Steel", bevel=0.2)
+            p.box((0.08, run * 0.86, 0.14), (s * (X - 2.36), y, SILL - 0.3), "Cool", bevel=0)
+            p.box((3.2, run, 0.5), (s * (X - 1.5), y, -24.0), "Steel", bevel=0.12)
+            p.box((0.1, run * 0.8, 0.12), (s * (X - 3.14), y, -24.0), "Lamp", bevel=0)
+            for z in (-22.7, -23.2):
+                p.cyl(0.05, run, (s * (X - 3.0), y, z), "Trim", (0, 1, 0), seg=6, bevel=0)
+            for dz, r, mat in ((-25.3, 0.55, "Trim"), (-26.6, 0.36, "Rubber"), (-27.5, 0.36, "Rubber")):
+                p.cyl(r, run, (s * (X - 1.3), y, dz), mat, (0, 1, 0), seg=12, bevel=0)
+
+    for k, y in enumerate(RIBS):  # the great ribs: a deep web between two flanges, and buttresses down to the pit
+        for lo, hi, width, mat, bev in ((-0.4, 2.4, 1.5, "Steel", 0.16), (2.3, 3.1, 3.4, "Plate2", 0.22), (-0.5, 0.6, 3.8, "Plate", 0.16), (-3.2, -0.9, 2.6, "Plate2", 0.3)):
+            a, b = section(lo), section(hi)
+            for i in range(5):
+                p.prism([a[i], a[i + 1], b[i + 1], b[i]], width, mat, bevel=bev, matrix=wall(y))
+        for s in (-1, 1):
+            p.prism([(s * X, -Y), (s * (X - 8.0), -Y), (s * (X - 7.0), -Y + 5), (s * (X - 3.4), SILL - 9), (s * (X - 3.4), SILL - 0.5), (s * X, SILL - 0.5)], 3.0, "Slate", bevel=0.28, matrix=wall(y))
+            p.prism([(s * (X - 1), -Y + 2), (s * (X - 6.0), -Y + 2), (s * (X - 2.6), SILL - 10), (s * (X - 1), SILL - 10)], 3.5, "Plate2", bevel=0.14, matrix=wall(y))
+            p.box((0.1, 0.3, 12.0), (s * (X - 3.5), y, SILL - 4.5), "Cool", bevel=0)
+            for cx, cz in ((X - 1.6, Y - C + 0.3), (X - C + 0.3, Y - 1.6)):  # knuckles where the section turns
+                p.box((4.4, 4.6, 4.4), matrix=Matrix.Translation((s * cx, y, cz)) @ Matrix.Rotation(s * math.radians(-22.5 if cz < 30 else -67.5), 4, "Y"), mat="Slate", bevel=0.5)
+
+    # The spine of the vault: a slim keel with the hangar's lamps in it (Hull.shader lights from here).
+    p.box((5.0, 2 * Z, 0.5), (0, 0, Y + 0.3), "Dark", bevel=0)
+    for s in (-1, 1):
+        p.box((0.6, 2 * Z - 8, 1.8), (s * 2.5, -4, Y - 0.5), "Steel", bevel=0.14)
+    for k in range(5):
+        y = 90 - 40 * k
+        p.prism([(y - 7, Y), (y + 7, Y), (y + 5.6, Y - 2.2), (y - 5.6, Y - 2.2)], 4.6, "Steel", bevel=0.16)
+        for dx in (-1.3, 0, 1.3):
+            p.box((0.6, 9.6, 0.16), (dx, y, Y - 2.24), "Lamp", bevel=0.03)
+
+    # The pit: broad decks with sunken conduit runs between them, crane rails, and low lights along the edges.
+    p.box((2 * X, 2 * Z, 0.4), (0, 0, -Y - 3.4), "Dark", bevel=0)
+    decks = ((-60, -37), (-33, -12), (-8, 8), (12, 33), (37, 60))
+    for d, (x0, x1) in enumerate(decks):
+        for k in range(6):
+            a, b = (edges + [None])[k], (edges + [None])[k + 1]
+            if b is None:
+                break
+            p.box((x1 - x0 - 0.3, a - b - 0.5, 3.2), ((x0 + x1) / 2, (a + b) / 2, -Y - 1.6), "Plate" if (d + k) % 3 else "Plate2", bevel=0.25)
+            w = (x1 - x0) * (0.34 if (d * 2 + k) % 3 else 0.5)
+            p.box((w, (a - b) * 0.42, 0.5), ((x0 + x1) / 2 + (d % 2 - 0.5) * 3, (a + b) / 2 + (k % 2 - 0.5) * (a - b) * 0.34, -Y + 0.2), "Slate", bevel=0.16)
+            p.vents(((x0 + x1) / 2, (a + b) / 2 - (k % 2 - 0.5) * (a - b) * 0.45, -Y + 0.03), (w, 0.5, 0.06), 6, 1.3, (0, 1, 0), "Dark")
+        for x in (x0, x1):
+            if abs(x) < 59:
+                p.box((0.5, 2 * Z, 0.7), (x, 0, -Y + 0.05), "Trim", bevel=0.1)
+                p.box((0.06, 2 * Z - 2, 0.2), (x + (0.28 if x == x1 else -0.28), 0, -Y - 0.5), "Trench", bevel=0)
+    for x in (-35, -10, 10, 35):
+        for dx, r, mat in ((-1.1, 0.5, "Trim"), (0.1, 0.34, "Rubber"), (0.9, 0.34, "Rubber")):
+            p.cyl(r, 2 * Z, (x + dx, 0, -Y - 2.5), mat, (0, 1, 0), seg=10, bevel=0)
+        for k in range(24):
+            p.box((4.4, 0.5, 0.4), (x, Z - 5 - 10 * k, -Y - 0.1), "Steel", bevel=0.05)
+    for s in (-1, 1):  # crane rails, and a gantry parked down one side
+        p.box((0.9, 2 * Z - 10, 1.0), (s * 24, 0, -Y + 0.5), "Steel", bevel=0.12)
+        for y in (62, 4, -66):
+            for dx in (-5, 5):
+                p.box((1.0, 1.4, 9.0), (s * 46 + dx, y, -Y + 4.5), "Slate", bevel=0.2)
+            p.box((12.4, 1.8, 1.5), (s * 46, y, -Y + 9.4), "Plate2", bevel=0.25)
+            p.box((2.4, 2.6, 1.8), (s * 46 + 1.5, y, -Y + 8.1), "Steel", bevel=0.2)
+            p.box((8.0, 0.2, 0.16), (s * 46, y - 0.95, -Y + 9.0), "Lamp", bevel=0)
+
+    # Far end: armour to above the gates, and over it one great window on the planet.
+    top = lambda x: min(Y, X + Y - C - abs(x))
+    brow = 1.0
+    p.box((2 * X, 0.6, Y + brow), (0, -Z - 0.5, (brow - Y) / 2), "Dark", bevel=0)
+    p.prism([(-Z - 0.4, brow - 2.6), (-Z + 3.4, brow - 1.2), (-Z + 3.4, brow + 0.5), (-Z - 0.4, brow + 1.0)], 2 * X, "Steel", bevel=0.25)
+    p.box((2 * X - 14, 0.1, 0.2), (0, -Z + 3.44, brow - 0.3), "Cool", bevel=0)
+    for x in (-34, 0, 34):
+        p.prism([(-Z - 0.4, -Y), (-Z + 9.0, -Y), (-Z + 7.4, -Y + 7), (-Z + 3.0, -14), (-Z + 3.0, brow - 1.5), (-Z - 0.4, brow - 1.5)], 3.4, "Slate", x=x, bevel=0.3)
+        p.prism([(-Z - 0.4, -Y + 3), (-Z + 7.4, -Y + 3), (-Z + 2.2, -16), (-Z - 0.4, -16)], 4.0, "Plate2", x=x, bevel=0.16)
+    for x in (-30, 0, 30):
+        p.box((1.3, 2.4, top(x) - brow), (x, -Z + 0.2, (top(x) + brow) / 2), "Steel", bevel=0.25)
+    rim = [(X, brow), (X, Y - C), (X - C, Y), (C - X, Y), (-X, Y - C), (-X, brow)]
+    for a, b in zip(rim, rim[1:]):
+        p.prism([a, b, (b[0] * 0.965, b[1] * 0.955 if b[1] > 1 else b[1]), (a[0] * 0.965, a[1] * 0.955 if a[1] > 1 else a[1])], 2.6, "Plate2", bevel=0.25, matrix=wall(-Z + 0.3))
+    for x0, x1 in ((-60, -30), (-30, 0), (0, 30), (30, 60)):
+        poly = [(x0, brow), (x1, brow), (x1, top(x1)), (x0, top(x0))]
+        g.pane([(x, -Z - 0.1, z) for x, z in poly], [((x - x0) / 30, (z - brow) / (Y - brow)) for x, z in poly])
+
+    # Near end: the bulkhead the reactor is sunk in. A stepped octagonal frame round it, and buttresses that carry the bridge.
+    for x0, x1, z0, z1 in ((-X, -9.5, -Y, Y), (9.5, X, -Y, Y), (-9.5, 9.5, 9.5 - RISE, Y), (-9.5, 9.5, -Y, -9.5 - RISE)):
+        p.box((x1 - x0, 0.3, z1 - z0), ((x0 + x1) / 2, FRONT + 0.35, (z0 + z1) / 2), "Dark", bevel=0)
+    p.box((2 * X, 0.4, 2 * Y), (0, Z + 0.2, 0), "Dark", bevel=0)
+    k8 = 1 / math.cos(TAU / 16)
+    frame = Matrix.Translation((0, 0, -RISE)) @ Matrix.Rotation(math.pi / 2, 4, "X")
+    for r0, r1, d, mat, bev in ((7.9, 10.4, 0.9, "Plate2", 0.25), (10.2, 11.6, 2.0, "Steel", 0.3), (11.5, 14.2, 1.1, "Plate", 0.3)):
+        p.lathe([(q * k8, z) for q, z in ((r0, -FRONT - 0.3), (r0, d - FRONT - 0.3), (r0 + 0.5, d - FRONT), (r1 - 0.5, d - FRONT), (r1, d - FRONT - 0.3), (r1, -FRONT - 0.3))], mat, 8, TAU / 16, bevel=0.0, matrix=frame)
+    for i in range(8):
+        a = TAU * i / 8 + TAU / 16
+        m = Matrix.Translation((0, FRONT - 1.2, -RISE)) @ Matrix.Rotation(-a, 4, "Y")
+        p.box((5.4, 2.6, 1.9), matrix=m @ Matrix.Translation((12.4 * k8, 0, 0)), mat="Slate", bevel=0.35)
+        p.box((2.6, 0.1, 0.16), matrix=m @ Matrix.Translation((12.4 * k8, -1.34, 0)), mat="Cool", bevel=0)
+        m = Matrix.Translation((0, FRONT, -RISE)) @ Matrix.Rotation(-TAU * i / 8, 4, "Y")  # the middle of each side: plates, ducts and bolts
+        for r, w, d, mat in ((12.85, 7.2, 1.15, "Plate2"), (9.1, 4.6, 0.95, "Slate")):
+            p.box((1.9 if r > 10 else 1.5, 0.5, w), matrix=m @ Matrix.Translation((r, -d, 0)), mat=mat, bevel=0.12)
+            for e in (-1, 1):
+                p.box((2.3 if r > 10 else 1.9, 0.6, 0.5), matrix=m @ Matrix.Translation((r, -d, e * (w / 2 + 0.6))), mat="Trim", bevel=0.12)
+                p.bolts([tuple(m @ Vector((r + q, -d - 0.26, e * (w / 2 - 0.4)))) for q in (-0.55, 0.55)], 0.12, (0, -1, 0), "Steel")
+            for q in range(-4, 5):
+                p.box((0.9, 0.08, 0.16), matrix=m @ Matrix.Translation((r, -d - 0.26, q * w / 13)), mat="Dark", bevel=0)
+        for q in (10.55, 10.95):
+            p.box((0.16, 0.16, 7.4), matrix=m @ Matrix.Translation((q, -2.08, 0)), mat="Rubber", bevel=0.04)
+    for s in (-1, 1):
+        for x, deep in ((21.0, 3.4), (41.0, 2.4)):
+            p.prism([(FRONT + 0.3, -Y), (FRONT - 2.6 * deep, -Y), (FRONT - 2.2 * deep, -Y + 8), (FRONT - deep, -RISE - 7), (FRONT - deep, 22), (FRONT - deep * 0.5, 30), (FRONT - deep * 0.5, Y), (FRONT + 0.3, Y)], 3.2, "Slate", x=s * x, bevel=0.3)
+            p.prism([(FRONT + 0.3, -Y + 4), (FRONT - 2.0 * deep, -Y + 4), (FRONT - 0.6 * deep, -RISE - 9), (FRONT - 0.6 * deep, 18), (FRONT + 0.3, 18)], 4.2, "Plate2", x=s * x, bevel=0.18)
+            p.box((0.3, 0.1, 9.0), (s * x, FRONT - deep - 0.06, 5), "Cool", bevel=0)
+    for z, d in ((SILL + 15.5, 2.2), (-31.0, 2.6)):  # two great girders across
+        for s in (-1, 1):
+            p.prism([(FRONT + 0.3, z - 1.9), (FRONT - d * 0.5, z - 1.9), (FRONT - d, z - 1.1), (FRONT - d, z + 1.1), (FRONT - d * 0.5, z + 1.9), (FRONT + 0.3, z + 1.9)], X - 13.5 if z > 0 else X, "Steel", x=s * ((X + 13.5) / 2 if z > 0 else X / 2), bevel=0.2)
+    root = p.object("ArenaBox", scene, mats, recalc=True)
+    me = bpy.data.meshes.new("CZ_Window")
+    g.bm.to_mesh(me)
+    g.bm.free()
+    me.materials.append(mats[0])
+    ob = bpy.data.objects.new("CZ_Window", me)
+    scene.collection.objects.link(ob)
+    ob.parent = root
+    p = Part()  # one lamp's light on the dust, hanging down from the origin and opening out
+    p.cyl(5.5, 22.0, (0, 0, -11), "Lamp", r2=2.0, seg=64, caps=False, bevel=0)
+    p.bm.normal_update()
+    p.object("LightShaft", scene, mats)
+
+
+def portal(scene, mats):
+    """An arch that stands clear of the walls: two leaning legs, chamfered knees and a truss, with hardpoints let into its inner
+    face. Layout.Foot, Knee and Crown draw the same line. Origin on the reactor's axis."""
+    foot, knee, crown, floor, roof = Vector((30, -36)), Vector((26, 12)), Vector((14, 24)), -36.0, 54.0
+    p = Part()
+    across = Matrix.Rotation(math.pi / 2, 4, "Z")
+    def off(a, b, d):  # the line from a to b, moved d outwards
+        t = (b - a).normalized()
+        n = Vector((t.y, -t.x))
+        return a + n * d, b + n * d
+    def strip(pts, near, far, width, mat, bevel):
+        """A band along the line through pts, mitred at every bend."""
+        for s in (-1, 1):
+            inner, outerline = [], []
+            for d, line in ((near, inner), (far, outerline)):
+                for i, q in enumerate(pts):
+                    ts = [(pts[k + 1] - pts[k]).normalized() for k in (i - 1, i) if 0 <= k < len(pts) - 1]
+                    ns = [Vector((t.y, -t.x)) for t in ts]
+                    n = sum(ns, Vector((0, 0)))
+                    n.normalize()
+                    line.append(q + n * (d / max(0.3, n.dot(ns[0]))))
+            for i in range(len(pts) - 1):
+                poly = [inner[i], inner[i + 1], outerline[i + 1], outerline[i]]
+                p.prism([(s * q.x, q.y) for q in poly], width, mat, bevel=bevel, matrix=across)
+    line = [foot, knee, crown, Vector((0, 24))]
+    strip(line, 0.05, 0.6, 2.6, "Plate", 0.12)      # the inner flange, which carries the plates
+    strip(line, 0.55, 2.1, 1.4, "Slate", 0.1)       # the web
+    strip(line[:3], 2.0, 2.8, 3.0, "Steel", 0.16)   # the outer flange
+    up = (knee - foot).normalized()
+    for s in (-1, 1):
+        for e in (-1, 1):  # a lit edge down each leg, so the depth of the hangar can be read
+            for lo, hi in ((0.30, 0.62), (0.82, 0.98)):
+                a, b = off(foot + (knee - foot) * lo, foot + (knee - foot) * hi, 0.3)
+                p.rod((s * a.x, e * 1.31, a.y), (s * b.x, e * 1.31, b.y), 0.06, "Cool", 6)
+        for t in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.84, 0.94):  # stiffeners across the web
+            q = foot.lerp(knee, t)
+            m = Matrix.Translation((s * (q.x + 1.35), 0, q.y)) @ Matrix.Rotation(s * math.atan2(up.x, up.y), 4, "Y")
+            p.box((1.6, 2.5, 0.26), matrix=m, mat="Trim", bevel=0.06)
+        # the foot: a splayed shoe bolted to the floor of the pit
+        p.prism([(s * 28.0, floor), (s * 37.5, floor), (s * 36.6, floor + 1.4), (s * 33.4, floor + 7.5), (s * 29.0, floor + 3.0)], 5.0, "Slate", bevel=0.25, matrix=across)
+        for y in (-0.8, 0.8):  # braces to the hull's rib, and hangers up to the vault
+            p.rod((s * 28.4, y, 11.5), (s * 57.5, y, 22.5), 0.42, "Steel", 12)
+            p.rod((s * 29.2, y, 3.0), (s * 57.5, y, 21.0), 0.24, "Trim", 8)
+            p.rod((s * 17.5, y, 26.0), (s * 31.0, y, 51.5), 0.36, "Steel", 12)
+            p.rod((s * 3.2, y, 28.0), (s * 2.4, y, roof - 2), 0.28, "Steel", 10)
+    for y in (-1.1, 1.1):  # the truss above
+        p.box((37.0, 0.5, 0.6), (0, y, 28.2), "Steel", bevel=0.1)
+        for i in range(10):
+            x, e = -14.4 + 3.2 * i, 1 if i % 2 else -1
+            p.rod((x - 1.6, y, 26.2 - 1.7 * e), (x + 1.6, y, 26.2 + 1.7 * e), 0.16, "Trim", 8)
+    for i in range(6):
+        p.box((0.4, 2.2, 0.4), (-16 + 6.4 * i, 0, 28.2), "Trim", bevel=0.06)
+    p.object("Portal", scene, mats, crisp=30)
+
+
+def deck_pylon(scene, mats):
+    """A slim armoured mast that stands in the pit and leans its head in under the flight path. Origin on the reactor's axis, for x > 0."""
+    p = Part()
+    across = Matrix.Rotation(math.pi / 2, 4, "Z")
+    # Blender's x is Unity's turned about, so the one that stands at x > 0 there is drawn at x < 0.
+    flip = lambda poly: [(-x, z) for x, z in poly]
+    p.prism(flip([(17.3, -36), (20.6, -36), (20.0, -22), (18.9, -11.5), (17.6, -6.2), (14.6, -8.35), (15.9, -11.5), (16.9, -22)]), 1.9, "Slate", bevel=0.2, matrix=across)
+    for y in (-1.05, 1.05):  # cheek plates with a cut edge
+        p.prism(flip([(17.9, -33), (19.9, -33), (19.3, -22), (18.3, -12), (17.2, -7.0), (15.3, -8.5), (16.5, -12), (17.4, -22)]), 0.4, "Plate2", bevel=0.1, matrix=Matrix.Translation((0, y, 0)) @ across)
+        for k in range(5):
+            p.box((1.0, 0.06, 0.16), (-17.5, y * 1.2, -14.5 + 0.6 * k), "Dark", bevel=0)
+    p.prism(flip([(15.6, -36), (22.8, -36), (21.8, -34.2), (16.4, -34.2)]), 4.4, "Steel", bevel=0.2, matrix=across)
+    for z in (-29.0, -18.0):
+        p.prism(flip([(16.8, z - 0.5), (20.5, z - 0.5), (20.3, z + 0.5), (16.7, z + 0.5)]), 2.7, "Steel", bevel=0.1, matrix=across)
+    for y in (-0.6, 0.0, 0.6):  # feeds climbing its back
+        p.path([(-21.0, y, -35), (-20.6, y, -22), (-19.5, y, -11.5), (-18.0, y, -6.6)], 0.13, "Rubber", 8)
+    tilt = Matrix.Translation((-16, 0, -7)) @ Matrix.Rotation(math.atan2(0.6, 0.8), 4, "Y")  # the shoe under the seat
+    p.box((3.3, 3.3, 0.7), matrix=tilt @ Matrix.Translation((0, 0, -0.5)), mat="Steel", bevel=0.14)
+    p.object("DeckPylon", scene, mats, crisp=30)
+
+
+# Half sizes across the bay and along it, as in Layout.Hardpoints.
+PADS = ((1.5, 1.5), (2.2, 1.2), (1.9, 1.2))
+
+
+def hardpoints(scene, mats):
+    """A flush armoured seat: a dished plate in a bolted frame, its lit corners the only thing that says a weapon goes here."""
+    for i, (a, b) in enumerate(PADS):
+        p = Part()
+        p.box((2 * a, 2 * b, 0.10), (0, 0, -0.05), "Plate2", bevel=0.02)
+        for s in (-1, 1):
+            p.box((2 * a + 0.2, 0.16, 0.14), (0, s * (b + 0.02), -0.03), "Steel", bevel=0.04)
+            p.box((0.16, 2 * b + 0.2, 0.14), (s * (a + 0.02), 0, -0.03), "Steel", bevel=0.04)
+            for t in (-1, 1):
+                p.box((0.42, 0.035, 0.02), (s * (a - 0.32), t * (b - 0.13), 0.005), "Cyan", bevel=0)
+                p.box((0.035, 0.42, 0.02), (s * (a - 0.13), t * (b - 0.32), 0.005), "Cyan", bevel=0)
+                p.bolts([(s * (a + 0.02), t * (b + 0.02), 0.045)], 0.045, (0, 0, 1), "Trim")
+        for y in (-0.75, 0.75):
+            p.tube(0.58, 0.52, 0.05, (0, y, 0.0), "Steel", seg=32)
+            p.cyl(0.52, 0.02, (0, y, 0.0), "Dark", seg=32, bevel=0)
+        for x in (-1, 1):
+            p.vents((x * (a - 0.5), 0, 0.002), (0.34, 0.05, 0.01), 5, 0.14, (0, 1, 0), "Dark")
+        p.object(f"Hardpoint{i}", scene, mats, crisp=30)
+
+
+def command_deck(scene, mats):
+    """The platform you stand on, run out of the bulkhead over the bay on three brackets (Layout.Platform). A recessed grating in the
+    middle of it, a rail round the edge with a gate to fly through. Origin on the reactor's axis."""
+    p = Part()
+    back, front, half, cut, top = -1.2, -9.0, 6.5, 2.4, -2.05
+    shape = lambda d: [(-half + d, back), (half - d, back), (half - d, front + cut + d * 0.4), (half - cut - d * 0.4, front + d), (-half + cut + d * 0.4, front + d), (-half + d, front + cut + d * 0.4)]
+    gx, g0, g1 = 2.1, -7.4, -2.6  # the grating's half width, and where it runs
+    for poly in ([(-half, back), (-gx, back), (-gx, front), (-half + cut, front), (-half, front + cut)], [(gx, back), (half, back), (half, front + cut), (half - cut, front), (gx, front)],
+                 [(-gx, back), (gx, back), (gx, g1), (-gx, g1)], [(-gx, g0), (gx, g0), (gx, front), (-gx, front)]):
+        slab(p, poly, top - 0.5, top - 0.02, "Plate", 0.03)
+    for s in (-1, 1):  # tread plates either side
+        for k in range(3):
+            slab(p, [(s * 2.45, -1.6 - 2.2 * k), (s * 5.0, -1.6 - 2.2 * k), (s * 5.0, -3.6 - 2.2 * k), (s * 2.45, -3.6 - 2.2 * k)], top - 0.05, top + 0.02, "Plate2", 0.015)
+        slab(p, [(s * 0.15, g0 - 0.35), (s * 1.95, g0 - 0.35), (s * 1.95, front + 0.45), (s * 0.15, front + 0.45)], top - 0.05, top + 0.02, "Plate2", 0.015)  # and two at the bow, cleated
+        for k in range(6):
+            p.box((1.3, 0.035, 0.02), (s * 1.05, g0 - 0.5 - 0.11 * k, top + 0.025), "Dark", bevel=0.004)
+        p.bolts([(s * x, y, top + 0.02) for x in (0.27, 1.83) for y in (g0 - 0.47, front + 0.57)], 0.035, (0, 0, 1), "Trim")
+        p.box((0.16, g1 - g0 + 0.3, 0.16), (s * (gx + 0.02), (g0 + g1) / 2, top - 0.05), "Trim", bevel=0.03)
+        p.box((0.03, g1 - g0, 0.05), (s * (gx - 0.08), (g0 + g1) / 2, top - 0.3), "Trench", bevel=0)
+    for y in (g0, g1):
+        p.box((2 * gx + 0.3, 0.16, 0.16), (0, y, top - 0.05), "Trim", bevel=0.03)
+    for k in range(int((g1 - g0) / 0.16)):
+        p.box((2 * gx, 0.035, 0.07), (0, g0 + 0.08 + 0.16 * k, top - 0.06), "Steel", bevel=0)
+    for x in (-1.4, -0.7, 0, 0.7, 1.4):
+        p.box((0.05, g1 - g0, 0.08), (x, (g0 + g1) / 2, top - 0.08), "Trim", bevel=0)
+    rim = shape(0)
+    for a, b in zip(rim[1:], rim[2:] + rim[:1]):  # fascia, a lit line in it, and the rail
+        a, b = Vector((*a, 0)), Vector((*b, 0))
+        if a.y == back and b.y == back:
+            continue
+        way = (b - a).normalized()
+        n = way.cross(Vector((0, 0, 1)))
+        m = lambda z, d=0.0: Matrix.Translation((a + b) / 2 + Vector((0, 0, z)) + n * d) @ Matrix((way, -n, Vector((0, 0, 1)))).transposed().to_4x4()
+        L = (b - a).length
+        p.box((L + 0.1, 0.3, 0.85), matrix=m(top - 0.42), mat="Steel", bevel=0.08)
+        p.box((L * 0.86, 0.05, 0.06), matrix=m(top - 0.5, 0.16), mat="Cool", bevel=0)
+        gate = abs(way.x) > 0.99
+        for lo, hi in ((0.03, 0.2), (0.8, 0.97)) if gate else ((0.03, 0.97),):
+            q, r = a.lerp(b, lo) - n * 0.1, a.lerp(b, hi) - n * 0.1
+            for z, rad in ((top + 0.95, 0.045), (top + 0.5, 0.025)):
+                p.rod((*q.xy, z), (*r.xy, z), rad, "Trim", 10)
+            posts = max(2, int((r - q).length / 1.3) + 1)
+            for k in range(posts):
+                c = q.lerp(r, k / (posts - 1))
+                p.box((0.07, 0.07, 1.0), (c.x, c.y, top + 0.48), "Steel", bevel=0.015)
+    for s in (-1, 1):  # the wings (Layout.Wings): a tapering box girder either side with seats let into its top
+        p.prism([(s * 6.2, -2.62), (s * 19.6, -2.62), (s * 19.6, -3.3), (s * 15.0, -4.3), (s * 6.2, -5.6)], 3.0, "Slate", bevel=0.14, matrix=Matrix.Translation((0, -5, 0)) @ Matrix.Rotation(math.pi / 2, 4, "Z"))
+        for y in (-6.75, -3.25):
+            p.prism([(s * 6.2, -2.5), (s * 19.9, -2.5), (s * 19.9, -3.1), (s * 6.2, -3.4)], 0.3, "Steel", bevel=0.07, matrix=Matrix.Translation((0, y, 0)) @ Matrix.Rotation(math.pi / 2, 4, "Z"))
+            p.box((12.0, 0.05, 0.08), (s * 13.0, y + (0.17 if y > -5 else -0.17), -2.85), "Cool", bevel=0)
+        for x in (7.7, 11.6, 15.6):
+            p.box((0.8, 3.2, 0.1), (s * x, -5, -2.62), "Plate2", bevel=0.03)
+        p.rod((s * 6.0, -1.4, -14), (s * 17.0, -4.2, -3.9), 0.34, "Steel", 12)
+        p.rod((s * 6.0, -1.4, -9), (s * 12.5, -4.2, -4.6), 0.22, "Trim", 10)
+    for x in (-4.6, 0, 4.6):  # the brackets that carry it
+        p.prism([(back, -8.2), (back, top - 0.5), (front + 0.9, top - 0.5), (front + 0.9, top - 0.85), (-3.2, -5.2)], 0.5, "Slate", x=x, bevel=0.08)
+        p.prism([(back, -8.6), (back, top - 0.5), (back - 0.5, top - 0.5), (back - 0.5, -8.6)], 0.9, "Steel", x=x, bevel=0.08)
+        p.box((0.8, 7.0, 0.2), (x, -4.8, top - 0.6), "Steel", bevel=0.04)
+    p.object("CommandDeck", scene, mats, crisp=30)
+
+
+def ice_shards(scene, mats):
+    """Splinters of frozen hull for SHATTER: six-sided, chisel-ended crystals with cut edges."""
+    random.seed(7)
+    for i, (r, h) in enumerate(((0.16, 0.75), (0.24, 0.5), (0.11, 0.9))):
+        p = Part()
+        t = bmesh.new()
+        rings = []
+        for z, k in ((-h / 2, 0.25), (-h * 0.28, 0.95), (h * 0.18, 1.0), (h / 2, 0.12)):
+            lean = (random.uniform(-0.05, 0.05), random.uniform(-0.05, 0.05))
+            rings.append([t.verts.new((lean[0] + r * k * random.uniform(0.8, 1.15) * math.cos(TAU * q / 6), lean[1] + r * k * random.uniform(0.8, 1.15) * math.sin(TAU * q / 6), z + random.uniform(-0.04, 0.04))) for q in range(6)])
+        for a, b in zip(rings, rings[1:]):
+            for q in range(6):
+                t.faces.new((a[q], a[(q + 1) % 6], b[(q + 1) % 6], b[q]))
+        t.faces.new(rings[0])
+        t.faces.new(rings[-1])
+        bmesh.ops.recalc_face_normals(t, faces=t.faces)
+        p._add(t, Matrix.Identity(4), "White", 0.016)
+        p.object(f"IceShard{i}", scene, mats, crisp=10)
+
+
+ALCOVE = (1.2, 3.2)  # Layout.AlcoveFront and AlcoveReach: where its face stands, and the niche's half width
+
+
+def alcove(scene, mats):
+    """The reactor's housing: an armoured collar on the near bulkhead with an octagonal niche sunk in it."""
+    face, reach = -ALCOVE[0], ALCOVE[1]
+    p = Part()
+    across = Matrix.Rotation(math.pi / 2, 4, "Z")
+    out = Matrix.Rotation(math.pi / 2, 4, "X")  # a lathe about the line of sight; its z runs towards the player
+    k = 1 / math.cos(TAU / 16)  # an octagon's corners stand further out than its flats
+    def ring(profile, mat, bevel=0.0):
+        p.lathe([(q * k, z) for q, z in profile], mat, 8, TAU / 16, bevel=bevel, matrix=out)
+    def eight(w):
+        c = w * math.tan(TAU / 16)
+        half = [(c, -w), (w, -c), (w, c), (c, w)]
+        return half + [(-x, z) for x, z in reversed(half)]
+    outer, inner = eight(8.0), eight(reach + 0.35)
+    def panel(poly, gap):  # pulled in from its seams
+        mx, mz = sum(q[0] for q in poly) / 4, sum(q[1] for q in poly) / 4
+        return [(x + (mx - x) * gap / max(0.1, math.hypot(mx - x, mz - z)), z + (mz - z) * gap / max(0.1, math.hypot(mx - x, mz - z))) for x, z in poly]
+    for i in range(8):
+        j = (i + 1) % 8
+        poly = [inner[i], outer[i], outer[j], inner[j]]
+        p.prism(poly, 0.4, "Dark", bevel=0, matrix=Matrix.Translation((0, face + 0.32, 0)) @ across)
+        mids = [tuple((a + b) / 2 for a, b in zip(inner[q], outer[q])) for q in (i, j)]
+        for quad, mat in (([inner[i], mids[0], mids[1], inner[j]], "Plate"), ([mids[0], outer[i], outer[j], mids[1]], "Plate2")):
+            p.prism(panel(quad, 0.2), 0.24, mat, bevel=0.07, matrix=Matrix.Translation((0, face + 0.06, 0)) @ across)
+        a, b = Vector((-inner[i][0], face - 0.02, inner[i][1])), Vector((-outer[i][0], face - 0.02, outer[i][1]))  # across turns x about
+        way = (b - a).normalized()
+        side = Vector((0, 1, 0)).cross(way)
+        m = Matrix.Translation((a + b) / 2) @ Matrix((side, Vector((0, 1, 0)), way)).transposed().to_4x4()
+        p.box((0.5, 0.34, (b - a).length), matrix=m, mat="Steel", bevel=0.08)
+        p.box((0.2, 0.46, (b - a).length * 0.8), matrix=m, mat="Trim", bevel=0.05)
+    f = -face
+    ring([(reach - 0.02, f - 0.5), (reach + 0.62, f - 0.1), (reach + 0.62, f + 0.14), (reach + 0.42, f + 0.34), (reach + 0.16, f + 0.34), (reach - 0.02, f + 0.1)], "Steel", 0.03)  # the lip
+    ring([(reach + 0.22, f + 0.33), (reach + 0.38, f + 0.33), (reach + 0.34, f + 0.40), (reach + 0.26, f + 0.40)], "Trim", 0.01)
+    for i in range(8):
+        a = TAU * i / 8
+        for e in (-0.8, 0.8):
+            p.bolts([tuple(out @ Vector(((reach + 0.5) * math.cos(a) - e * math.sin(a), (reach + 0.5) * math.sin(a) + e * math.cos(a), f + 0.24)))], 0.07, (0, -1, 0), "Trim")
+    ring([(reach, f), (reach + 0.3, f), (2.75, -4.9), (2.45, -4.9)], "Plate2")  # the niche's walls, closing in
+    for i in range(8):  # each wall a pressed plate with a louvred vent; a conduit down every corner
+        a = TAU * i / 8
+        for z0, z1, mat in ((0.75, -0.25, "Plate"), (-0.95, -1.65, "Plate"), (-2.35, -3.05, "Plate")):
+            zm = (z0 + z1) / 2
+            w = 2.45 + (reach - 2.45) * (zm + 4.9) / (f + 4.9)
+            m = out @ Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((w - 0.02, 0, zm)) @ Matrix.Rotation(-math.atan2(reach - 2.45, f + 4.9), 4, "Y")
+            p.box((0.10, 1.5 * w * math.tan(TAU / 16), z0 - z1), matrix=m, mat=mat, bevel=0.04)
+            for k in range(4):
+                p.box((0.05, 1.0 * w * math.tan(TAU / 16), 0.07), matrix=m @ Matrix.Translation((-0.06, 0, (k - 1.5) * 0.16)), mat="Dark", bevel=0.01)
+        b = a + TAU / 16
+        for e, r_ in ((-0.10, 0.06), (0.06, 0.045)):
+            p.rod(tuple(out @ Vector(((reach * k - 0.16) * math.cos(b) - e * math.sin(b), (reach * k - 0.16) * math.sin(b) + e * math.cos(b), f + 0.1))),
+                  tuple(out @ Vector(((2.45 * k - 0.16) * math.cos(b) - e * math.sin(b), (2.45 * k - 0.16) * math.sin(b) + e * math.cos(b), -4.8))), r_, "Rubber", 8)
+    for z in (-0.6, -2.0, -3.4):
+        w = 2.45 + (reach - 2.45) * (z + 4.9) / (f + 4.9)
+        ring([(w + 0.1, z - 0.22), (w - 0.14, z - 0.14), (w - 0.14, z + 0.14), (w + 0.1, z + 0.22)], "Steel", 0.03)
+    ring([(0.05, -4.9), (2.6, -4.9), (2.6, -4.6), (0.05, -4.6)], "Dark")
+    for i in range(16):  # cooling vanes round a hub on the back wall
+        m = out @ Matrix.Rotation(TAU * i / 16, 4, "Z")
+        p.box((1.35, 0.09, 0.34), matrix=m @ Matrix.Translation((1.55, 0, -4.45)), mat="Trim" if i % 2 else "Plate", bevel=0.025)
+    p.lathe([(0.05, -4.6), (0.8, -4.6), (0.8, -4.2), (0.6, -4.05), (0.05, -4.05)], "Steel", 24, bevel=0.03, matrix=out)
+    for s in (-1, 1):  # what the reactor hangs from and stands on, and the conduits that feed it
+        p.lathe([(0.02, s * 2.4), (0.78, s * 2.4), (0.78, s * 2.75), (1.05, s * 3.0), (1.05, s * 3.4), (0.02, s * 3.4)], "Steel", 24, bevel=0.03)
+        for x in (-0.45, 0.45):
+            p.path([(x, 4.5, s * 0.6), (x, 3.0, s * 0.9), (x, 2.0, s * 2.1), (x, 0.9, s * 2.2)], 0.14, "Rubber", 10)
+            for y, z in ((3.0, 0.9), (2.0, 2.1)):
+                p.sphere(0.17, (x, y, s * z), "Trim", sub=2)
+    p.object("Alcove", scene, mats, crisp=30)
+
+
+def supports(scene, mats):
+    """What holds the arena up. Places come from Layout.cs."""
+    portal(scene, mats)
+    deck_pylon(scene, mats)
+    command_deck(scene, mats)
+    alcove(scene, mats)
+
+    # Gantry: two beams run back from under the control deck into the reactor's lower manifold, so nothing stands in front of
+    # it. Origin on the middle of the cross beam (Layout.Deck).
+    p = Part()
+    for s in (-1, 1):
+        p.box((0.20, 4.1, 0.30), (s * 0.5, 2.0, -0.62), "Steel", bevel=0.045)
+        p.box((0.10, 3.9, 0.06), (s * 0.5, 2.0, -0.45), "Trim", bevel=0.015)
+        p.prism([(-0.14, -0.77), (-0.14, 0.02), (0.20, 0.02), (1.0, -0.47), (1.0, -0.77)], 0.14, "Slate", x=s * 0.5, bevel=0.025)
+        p.cyl(0.03, 4.0, (s * 0.5 + 0.06, 2.0, -0.80), "Rubber", (0, 1, 0), seg=8, bevel=0)
+        p.box((0.24, 2.7, 0.1), (s * 1.55, 0.5, 0.02), "Steel", bevel=0.025)
+        p.box((0.4, 0.34, 0.16), (s * 1.55, 0, 0.0), "Plate", bevel=0.03)
+    p.box((3.3, 0.26, 0.14), (0, 0, 0), "Steel", bevel=0.035)
+    p.box((1.0, 0.16, 0.24), (0, 1.3, -0.62), "Steel", bevel=0.03)
+    for s in (-1, 1):  # cradles for the four throwable cells, one behind the other on each beam (Layout.CellDock)
+        for y in (1.65, 2.05):
+            p.lathe([(0.092, -0.415), (0.118, -0.415), (0.118, -0.375), (0.108, -0.36), (0.092, -0.36)], "Steel", 32, matrix=Matrix.Translation((s * 0.5, y, 0)))
+            p.lathe([(0.088, -0.372), (0.093, -0.372), (0.093, -0.366), (0.088, -0.366)], "Cyan", 32, matrix=Matrix.Translation((s * 0.5, y, 0)))
+            p.box((0.27, 0.27, 0.05), (s * 0.5, y, -0.43), "Slate", bevel=0.02)
+    p.object("GantryDeck", scene, mats)
 
 
 def shield(scene, mats):
-    """A nanoshield wall 4 x 4 x 0.6 m: a frame and a lattice you can see through."""
+    """A nanoshield 4 x 4 m: a bowed, frameless field (Barrier.shader draws its soft edge) thrown by one armoured projector at its foot."""
     p = Part()
-    for s in (-1, 1):
-        p.box((0.16, 0.34, 4.0), (s * 1.92, 0, 0), "Slate", bevel=0.05)
-        p.box((4.0, 0.34, 0.16), (0, 0, s * 1.92), "Slate", bevel=0.05)
-        p.box((0.03, 0.36, 3.3), (s * 1.83, 0, 0), "Cyan", bevel=0)
-        for sz in (-1, 1):
-            p.box((0.5, 0.56, 0.5), (s * 1.75, 0, sz * 1.75), "Alloy", bevel=0.1)
-            p.cyl(0.11, 0.6, (s * 1.75, 0, sz * 1.75), "Cyan", (0, 1, 0), seg=8)
-    for k in range(-3, 4):
-        p.box((0.025, 0.03, 3.7), (k * 0.47, 0, 0), "Cyan", bevel=0)
-        p.box((3.7, 0.03, 0.025), (0, 0, k * 0.47), "Cyan", bevel=0)
-    p.object("Shield", scene, mats)
+    p.hull([(-0.28, 0.20, 0.07), (-0.20, 0.30, 0.13), (0.20, 0.30, 0.13), (0.28, 0.20, 0.07)], "Slate", 0.35, 0.02)
+    p.box((0.40, 0.30, 0.05), (0, 0, 0.13), "Steel", bevel=0.015)
+    p.box((0.30, 0.05, 0.012), (0, 0.0, 0.16), "Cyan", bevel=0)
+    for s in (-1, 1):  # two horns aim the field
+        p.prism([(-0.10, 0.02), (0.10, 0.02), (0.05, 0.26), (-0.03, 0.26)], 0.07, "Trim", x=s * 0.27, bevel=0.012)
+        p.sphere(0.022, (s * 0.27, 0.01, 0.27), "Cyan", sub=2)
+    p.bm.verts.ensure_lookup_table()
+    bmesh.ops.translate(p.bm, verts=p.bm.verts, vec=(0, 0, -2.0))
+    root = p.object("Shield", scene, mats, crisp=35)
+    n = 28
+    grid = bmesh.new()
+    rows = [[grid.verts.new((-2.05 + 4.1 * i / n, -0.27 + 0.5 * ((-2.05 + 4.1 * i / n) ** 2 + (-2.05 + 4.1 * j / n) ** 2) / 8.4, -2.05 + 4.1 * j / n)) for i in range(n + 1)] for j in range(n + 1)]
+    for a, b in zip(rows, rows[1:]):
+        for i in range(n):
+            grid.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
+    f = Part()
+    f._add(grid, Matrix.Identity(4), "Cyan")
+    f.object("Field", scene, mats, parent=root, recalc=False)
+
+
+def control_deck(scene, mats):
+    """One waist-high tray between the benches, after the command consoles in REFERENCES.md: thin, on two slim legs, so the reactor shows under it, with
+    two deep wells for the keys. Origin on Layout.Deck."""
+    top = Matrix.Translation((0, 0, 0.5)) @ Matrix.Rotation(math.radians(-24), 4, "X")  # the plane of the keys
+    p = Part()
+    p.prism([(0.165, 0.395), (0.165, 0.425), (-0.155, 0.565), (-0.175, 0.545), (-0.165, 0.515)], 1.86, "Plate2", bevel=0.01)  # a thin tilted tray, open beneath
+    for s in (-1, 1):  # cheeks, and two slim legs down to the beam
+        p.prism([(0.185, 0.385), (0.185, 0.435), (-0.165, 0.59), (-0.20, 0.565), (-0.185, 0.505)], 0.05, "Trim", x=s * 0.945, bevel=0.01)
+        p.prism([(0.05, 0.455), (-0.03, 0.49), (0.01, 0.02), (0.07, 0.02)], 0.07, "Steel", x=s * 0.5, bevel=0.014)
+        p.rod((s * 0.5, 0.03, 0.10), (s * 0.84, 0.02, 0.45), 0.014, "Trim", 10)
+    p.box((1.5, 0.012, 0.006), (0, -0.172, 0.53), "Cyan", bevel=0)
+    for x, w in ((-0.70, 0.36), (0.70, 0.36)):  # instrument plates either side of the keys
+        p.box((w, 0.27, 0.008), matrix=top @ Matrix.Translation((x, 0, 0.006)), mat="Dark", bevel=0.003)
+        for k in range(7):
+            p.box((0.030, 0.012, 0.006), matrix=top @ Matrix.Translation((x - 0.126 + k * 0.042, -0.085, 0.013)), mat="Trim", bevel=0.002)
+        p.bolts([tuple(top @ Vector((x + dx, dy, 0.012))) for dx in (-w / 2 + 0.025, w / 2 - 0.025) for dy in (-0.115, 0.115)], 0.007, (0, 0.4, 0.9))
+    for s in (-1.5, -0.5, 0.5, 1.5):  # wells
+        for x, y, w, d in ((0, 0.083, 0.226, 0.018), (0, -0.083, 0.226, 0.018), (0.104, 0, 0.018, 0.15), (-0.104, 0, 0.018, 0.15)):
+            p.box((w, d, 0.020), matrix=top @ Matrix.Translation((s * 0.26 + x * 0.96, y, 0.010)), mat="Steel", bevel=0.005)
+        p.box((0.19, 0.15, 0.006), matrix=top @ Matrix.Translation((s * 0.26, 0, 0.003)), mat="Dark", bevel=0)
+    p.object("ControlDeck", scene, mats)
+
+
+def key(scene, mats, name, light):
+    """A key that sits in a well of the deck: dark cap over a lit skirt. The icon is laid on by ArenaBuilder."""
+    tip = Matrix.Rotation(math.radians(-24), 4, "X")
+    p = Part()
+    p.box((0.178, 0.136, 0.006), matrix=tip @ Matrix.Translation((0, 0, 0.008)), mat=light, bevel=0)
+    root = p.object(name, scene, mats)
+    c = Part()
+    c.box((0.168, 0.126, 0.018), matrix=tip @ Matrix.Translation((0, 0, 0.017)), mat="Dark", bevel=0.005)
+    c.object("Pad", scene, mats, parent=root)
 
 
 def start_button(scene, mats):
-    """Yellow enclosure on a pedestal with a green mushroom cap; the cap is its own part so it can sink."""
-    p = Part()
-    p.cyl(0.11, 0.06, (0, 0, -0.55), "Dark", bevel=0.01)
-    p.cyl(0.035, 0.45, (0, 0, -0.30), "Alloy", seg=10)
-    p.box((0.30, 0.22, 0.07), (0, 0, -0.075), "Dark", bevel=0.02)
-    p.box((0.30, 0.22, 0.08), (0, 0, 0.0), "Gold", bevel=0.025)
-    p.cyl(0.075, 0.03, (0, 0, 0.055), "Alloy", seg=32)
-    for x in (-0.12, 0.12):
-        for y in (-0.08, 0.08):
-            p.cyl(0.012, 0.012, (x, y, 0.045), "Alloy", seg=8)
-    root = p.object("StartButton", scene, mats)
-    c = Part()
-    c.cyl(0.05, 0.04, (0, 0, 0.085), "Dark", seg=24)
-    c.cyl(0.095, 0.035, (0, 0, 0.115), "Cyan", r2=0.088, seg=32, bevel=0.012)
-    c.sphere(0.088, (0, 0, 0.125), "Cyan", sub=3, scale=(1, 1, 0.28))
-    c.object("Cap", scene, mats, parent=root, at=(0, 0, 0.09))
+    key(scene, mats, "StartButton", "Cyan")
+
+
+def overclock_button(scene, mats):
+    """Runs every weapon in the bay hot for a few seconds."""
+    key(scene, mats, "OverclockButton", "Warm")
 
 
 def detonator(scene, mats):
-    """A red mushroom in a guard: fires every charge stuck to a weapon."""
+    """Fires every charge stuck to a weapon."""
+    key(scene, mats, "Detonator", "Red")
+
+
+def purge_button(scene, mats):
+    """Vents coolant down the lower bay."""
+    key(scene, mats, "PurgeButton", "Cool")
+
+
+def boss_display(scene, mats):
+    """The long board hung from the first truss, after the departure boards and hangar displays in REFERENCES.md. Read from +Y here (the reactor)."""
     p = Part()
-    p.box((0.18, 0.16, 0.07), (0, 0, 0), "Slate", bevel=0.02)
+    p.box((6.0, 0.22, 1.05), (0, -0.02, 0), "Plate2", bevel=0.04)
+    for z in (-0.5, 0.5):
+        p.box((6.12, 0.34, 0.09), (0, 0, z), "Trim", bevel=0.02)
     for s in (-1, 1):
-        p.box((0.025, 0.14, 0.09), (s * 0.075, 0, 0.07), "Gold", bevel=0.01)
-    for k in range(5):
-        p.box((0.02, 0.165, 0.02), (-0.064 + k * 0.032, 0, -0.02), "Hazard" if k % 2 == 0 else "Dark", bevel=0)
-    root = p.object("Detonator", scene, mats)
-    c = Part()
-    c.cyl(0.028, 0.04, (0, 0, 0.055), "Dark", seg=20)
-    c.cyl(0.05, 0.03, (0, 0, 0.082), "Red", r2=0.044, seg=28, bevel=0.01)
-    c.object("Cap", scene, mats, parent=root, at=(0, 0, 0.06))
+        p.prism([(-0.17, -0.55), (0.17, -0.55), (0.17, 0.55), (-0.17, 0.55)], 0.26, "Steel", x=s * 3.02, bevel=0.03)
+        p.box((0.05, 0.02, 0.7), (s * 3.02, 0.18, 0), "Red", bevel=0)
+        p.box((0.16, 0.16, 2.5), (s * 2.3, -0.02, 1.7), "Steel", bevel=0.02)  # hangers, up into the truss
+        p.box((0.42, 0.34, 0.14), (s * 2.3, -0.02, 0.58), "Trim", bevel=0.03)
+        p.bolts([(s * 2.3 + x, 0.16, 0.58) for x in (-0.15, 0.15)], 0.022, (0, 1, 0))
+    p.box((5.7, 0.02, 0.88), (0, 0.10, 0), "Dark", bevel=0)
+    p.object("BossDisplay", scene, mats)
+
+
+def bruiser_core(scene, mats):
+    """What the walking bomb carries between its plates: the reactor's own plasma (Plasma.shader wants a radius near 1) in a ball of glass."""
+    p = Part()
+    p.sphere(0.12, (0, 0, 0), "Red", sub=2)
+    root = p.object("BruiserCore", scene, mats)
+    for name, radius in (("Plasma", 0.97), ("Glass", 1.02)):
+        c = Part()
+        c.sphere(radius, (0, 0, 0), "Cyan", sub=4)
+        c.object(name, scene, mats, parent=root)
 
 
 def charge(scene, mats):
@@ -1085,7 +1081,7 @@ def weapon_parts(scene, mats):
     p = Part()  # chamber: a fat canister
     p.cyl(0.055, 0.12, mat="Alloy", axis=(0, 1, 0), seg=16, bevel=0.008)
     for y in (-0.04, 0.0, 0.04):
-        p.torus(0.058, 0.007, (0, y, 0), "Orange", (0, 1, 0), seg=24, sides=4)
+        p.torus(0.058, 0.007, (0, y, 0), "Cyan", (0, 1, 0), seg=24, sides=4)
     p.object("PartChamber", scene, mats)
     p = Part()  # barrel: a long tube
     p.cyl(0.028, 0.24, mat="Slate", axis=(0, 1, 0), seg=12)
@@ -1110,7 +1106,7 @@ def weapon_parts(scene, mats):
     p.box((0.10, 0.12, 0.07), mat="Dark", bevel=0.014)
     for k in range(5):
         p.box((0.11, 0.009, 0.05), (0, -0.044 + k * 0.022, 0.05), "Alloy", bevel=0.002)
-    p.sphere(0.026, (0, -0.062, 0), "Violet", sub=2)
+    p.sphere(0.026, (0, -0.062, 0), "Cyan", sub=3)
     p.object("PartModule", scene, mats)
     p = Part()  # core mod: a gem held in a claw, tinted with its core
     p.sphere(0.045, (0, 0, 0.02), "Cyan", sub=1, scale=(0.8, 0.8, 1.3))
@@ -1127,68 +1123,132 @@ def weapon_parts(scene, mats):
     p = Part()  # selector: a knob with a pointer
     p.cyl(0.05, 0.015, (0, 0, -0.016), "Dark", seg=24)
     p.cyl(0.036, 0.035, (0, 0, 0.008), "Alloy", seg=12, bevel=0.006)
-    p.box((0.014, 0.055, 0.012), (0, -0.012, 0.03), "Orange", bevel=0.003)
+    p.box((0.010, 0.050, 0.008), (0, -0.010, 0.0255), "Dark", bevel=0.002)
     p.object("Knob", scene, mats)
 
 
-def sidearm(scene, mats):
-    """Compact white sidearm; muzzle points forward, the grip sits at the pivot."""
-    p = Part()
-    p.box((0.05, 0.22, 0.065), (0, -0.07, 0.04), "White", bevel=0.014)
-    p.box((0.036, 0.15, 0.02), (0, -0.08, 0.08), "Slate", bevel=0.005)
-    p.box((0.04, 0.05, 0.12), (0, 0.02, -0.04), "Dark", (-0.28, 0, 0), 0.012)
-    p.cyl(0.017, 0.07, (0, -0.21, 0.04), "Alloy", (0, 1, 0), seg=12)
+def blade(scene, mats):
+    """The energy blade: a white-hot rod inside a wider shell of light, along the hilt's axis."""
+    def capsule(r, start, end):
+        p = Part()
+        p.cyl(r, end - start, (0, -(start + end) / 2, 0), "Cyan", (0, 1, 0), seg=20, caps=False)
+        for y, scale in ((start, 0.6), (end, 1.6)):
+            p.sphere(r, (0, -y, 0), "Cyan", sub=3, scale=(1, scale, 1))
+        return p
+    root = capsule(0.0085, 0.135, 1.09).object("Blade", scene, mats)
+    capsule(0.03, 0.13, 1.1).object("Shell", scene, mats, root)
+
+
+def core_items(scene, mats):
+    """The nine cores on the shelf, in Shop.CoreShelves order. Each is its own object; a shelf shares only the kind of foot."""
+    def foot(p, seg):
+        p.lathe([(0.01, 0.0), (0.050, 0.0), (0.054, 0.006), (0.054, 0.012), (0.044, 0.020), (0.01, 0.020)], "Slate", seg, TAU / seg / 2, bevel=0.002)
+    def gem(p, at, r, h, lean=(0, 0, 0)):
+        m = Matrix.Translation(at) @ Matrix.Rotation(lean[1], 4, "Y") @ Matrix.Rotation(lean[0], 4, "X")
+        t = bmesh.new()
+        for z0, r0, z1, r1 in ((0.0, r * 0.7, h * 0.62, r), (h * 0.62, r, h, 0.001)):
+            bmesh.ops.create_cone(t, cap_ends=True, segments=6, radius1=r0, radius2=r1, depth=z1 - z0, matrix=Matrix.Translation((0, 0, (z0 + z1) / 2)))
+        p._add(t, m, "Cyan")
+
+    def power(p):  # a shell: lit body, steel nose and base
+        p.cyl(0.024, 0.050, (0, 0, 0.055), "Cyan", seg=24, bevel=0)
+        p.lathe([(0.001, 0.080), (0.030, 0.080), (0.030, 0.094), (0.022, 0.118), (0.010, 0.132), (0.001, 0.134)], "Steel", 24)
+        p.lathe([(0.001, 0.020), (0.031, 0.020), (0.031, 0.032), (0.001, 0.032)], "Steel", 24, bevel=0.002)
+    def photon(p):  # a lens on a stand, seen face on
+        up = Matrix.Translation((0, 0, 0.082)) @ Matrix.Rotation(math.pi / 2, 4, "X")
+        p.lathe([(0.038, -0.010), (0.050, -0.010), (0.053, 0.0), (0.050, 0.010), (0.038, 0.010)], "Steel", 36, matrix=up)
+        p.sphere(0.039, (0, 0, 0.082), "Cyan", sub=3, scale=(1, 0.28, 1))
+        p.box((0.016, 0.014, 0.02), (0, 0, 0.026), "Trim", bevel=0.002)
+    def salvage(p):  # a horseshoe magnet with a lit gap
+        up = Matrix.Translation((0, 0, 0.060)) @ Matrix.Rotation(math.pi / 2, 4, "X")
+        p.lathe([(0.024, -0.013), (0.044, -0.013), (0.044, 0.013), (0.024, 0.013)], "Steel", 20, math.pi, math.pi, 0.003, up)
+        for s in (-1, 1):
+            p.box((0.020, 0.026, 0.030), (s * 0.034, 0, 0.075), "Steel", bevel=0.003)
+            p.box((0.020, 0.026, 0.020), (s * 0.034, 0, 0.101), "Cyan", bevel=0.002)
+        p.sphere(0.012, (0, 0, 0.094), "Cyan", sub=2)
+    def cryo(p):  # a cluster of ice
+        gem(p, (0, 0, 0.018), 0.018, 0.115)
+        for a, h, tilt in ((0.5, 0.075, 0.36), (2.5, 0.088, 0.30), (4.4, 0.062, 0.46)):
+            gem(p, (0.016 * math.cos(a), 0.016 * math.sin(a), 0.018), 0.012, h, (-tilt * math.sin(a), tilt * math.cos(a), 0))
+    def flame(p):  # a burner with a tongue of fire
+        p.lathe([(0.012, 0.020), (0.030, 0.020), (0.036, 0.044), (0.030, 0.050), (0.012, 0.040)], "Steel", 10, bevel=0.002)
+        p.lathe([(0.001, 0.040), (0.021, 0.048), (0.026, 0.062), (0.020, 0.082), (0.009, 0.106), (0.001, 0.134)], "Cyan", 20)
+    def acid(p):  # a round flask
+        p.sphere(0.034, (0, 0, 0.054), "Cyan", sub=3)
+        p.cyl(0.011, 0.034, (0, 0, 0.098), "Cyan", seg=20, bevel=0)
+        p.lathe([(0.001, 0.112), (0.016, 0.112), (0.016, 0.126), (0.001, 0.126)], "Steel", 20, bevel=0.002)
+        p.lathe([(0.033, 0.050), (0.037, 0.050), (0.037, 0.058), (0.033, 0.058)], "Steel", 36)
+    def shock(p):  # a coil that narrows to a ball
+        for k in range(5):
+            p.torus(0.030 - 0.0035 * k, 0.0048, (0, 0, 0.030 + 0.0135 * k), "Steel" if k % 2 else "Trim", seg=32, sides=8)
+        p.cyl(0.010, 0.070, (0, 0, 0.055), "Dark", seg=12, bevel=0)
+        p.sphere(0.021, (0, 0, 0.111), "Cyan", sub=3)
+    def plasma(p):  # a ringed planet
+        p.sphere(0.030, (0, 0, 0.070), "Cyan", sub=3)
+        p.lathe([(0.038, -0.002), (0.056, -0.0015), (0.056, 0.0015), (0.038, 0.002)], "Steel", 48, matrix=Matrix.Translation((0, 0, 0.070)) @ Matrix.Rotation(0.42, 4, "Y"))
+        p.cyl(0.010, 0.022, (0, 0, 0.030), "Trim", seg=12, bevel=0.002)
+    def void(p):  # a black ball in a burning ring
+        p.sphere(0.029, (0, 0, 0.074), "Dark", sub=3)
+        p.torus(0.041, 0.0038, (0, 0, 0.074), "Cyan", (0.15, 1, 0.3), seg=48, sides=8)
+        for s in (-1, 1):
+            p.path([(s * 0.034, 0, 0.018), (s * 0.052, 0, 0.045), (s * 0.050, 0, 0.074)], 0.004, "Steel", 8)
+    for i, (shape, seg) in enumerate(((power, 24), (photon, 24), (salvage, 24), (cryo, 6), (flame, 6), (acid, 6), (shock, 8), (plasma, 8), (void, 8))):
+        p = Part()
+        foot(p, seg)
+        shape(p)
+        p.object(f"Core{i}", scene, mats)
+    p = Part()  # core mod for duration: a gem caged in two hoops
+    p.sphere(0.034, (0, 0, 0.015), "Cyan", sub=1)
+    p.torus(0.052, 0.005, (0, 0, 0.015), "Alloy", (1, 0, 0), seg=24, sides=6)
+    p.torus(0.052, 0.005, (0, 0, 0.015), "Alloy", (0, 1, 0), seg=24, sides=6)
+    p.cyl(0.036, 0.014, (0, 0, -0.040), "Slate", seg=6, bevel=0.003)
+    p.object("PartCoreModB", scene, mats)
+    p = Part()  # core mod for damage: a split block with the gem showing through
     for s in (-1, 1):
-        p.box((0.006, 0.08, 0.018), (s * 0.026, -0.08, 0.042), "Cyan", bevel=0)
-    p.torus(0.028, 0.005, (0, -0.035, -0.002), "Alloy", (1, 0, 0), seg=16, sides=4, arc=math.pi)
-    p.object("Sidearm", scene, mats)
-
-
-def scattergun(scene, mats):
-    """White twin-barrelled scattergun with a row of cells and a row of shells."""
-    p = Part()
-    p.box((0.075, 0.30, 0.085), (0, -0.09, 0.04), "White", bevel=0.018)
-    for s in (-1, 1):
-        p.cyl(0.024, 0.28, (s * 0.022, -0.34, 0.055), "Alloy", (0, 1, 0), seg=14)
-        p.cyl(0.029, 0.04, (s * 0.022, -0.47, 0.055), "Dark", (0, 1, 0), seg=14, bevel=0.004)
-    p.box((0.06, 0.18, 0.04), (0, -0.33, 0.005), "Slate", bevel=0.01)
-    for k in range(4):
-        p.box((0.082, 0.018, 0.04), (0, -0.19 + k * 0.032, 0.045), "Cyan", bevel=0.004)
-        p.cyl(0.012, 0.09, (0, -0.02 + k * 0.026, 0.092), "Red", (1, 0, 0), seg=10)
-    p.box((0.042, 0.055, 0.12), (0, 0.025, -0.045), "Dark", (-0.3, 0, 0), 0.012)
-    p.box((0.05, 0.19, 0.035), (0, 0.15, 0.035), "Slate", (-0.18, 0, 0), 0.012)
-    p.box((0.055, 0.04, 0.11), (0, 0.245, 0.0), "Dark", bevel=0.014)
-    p.object("Scattergun", scene, mats)
-
-
-def saber_hilt(scene, mats):
-    """Our own hilt: ribbed black grip, alloy emitter collar; blade comes out forward."""
-    p = Part()
-    p.cyl(0.021, 0.20, mat="Alloy", axis=(0, 1, 0), seg=18, bevel=0.003)
-    for k in range(6):
-        p.torus(0.022, 0.0042, (0, 0.012 + k * 0.014, 0), "Rubber", (0, 1, 0), seg=20, sides=5)
-    p.cyl(0.029, 0.045, (0, -0.112, 0), "Slate", (0, 1, 0), seg=8, bevel=0.005)
-    for k in range(4):
-        a = TAU * k / 4 + TAU / 8
-        p.box((0.008, 0.035, 0.008), (0.024 * math.cos(a), -0.145, 0.024 * math.sin(a)), "Alloy", bevel=0.002)
-    p.cyl(0.026, 0.025, (0, 0.108, 0), "Dark", (0, 1, 0), seg=14, bevel=0.004)
-    p.box((0.014, 0.05, 0.008), (0, -0.045, 0.022), "Orange", bevel=0.002)
-    p.object("Saber", scene, mats)
+        p.prism([(-0.040, -0.045), (0.040, -0.045), (0.046, 0.010), (0.018, 0.055), (-0.018, 0.055), (-0.046, 0.010)], 0.022, "Slate", x=s * 0.024, bevel=0.003)
+    p.box((0.024, 0.060, 0.074), (0, 0, 0.0), "Cyan", bevel=0.004)
+    p.object("PartCoreModC", scene, mats)
 
 
 def shop_bench(scene, mats):
-    """Armoury bench: a lit shelf rack over a work surface, origin at the middle of the bench top."""
+    """Armoury bench, after the framed racks in REFERENCES.md: bevelled steel posts, thick shelves with a light strip under
+    each lip, sunk pads for what stands on them. Origin at the middle of the bench top."""
     p = Part()
-    p.box((1.9, 0.55, 0.06), (0, 0, -0.03), "Plate", bevel=0.02)
-    p.box((1.8, 0.02, 0.014), (0, -0.28, -0.03), "Cyan", bevel=0)
-    for x in (-0.92, 0.92):
-        p.box((0.06, 0.10, 1.5), (x, 0.24, 0.15), "Slate", bevel=0.015)
-        p.box((0.02, 0.012, 1.2), (x, 0.185, 0.25), "Lamp", bevel=0)
-        p.box((0.08, 0.45, 0.5), (x, 0.0, -0.32), "Slate", bevel=0.02)
-    for z in (0.36, 0.66):
-        p.box((1.84, 0.24, 0.025), (0, 0.20, z), "Plate2", bevel=0.006)
-        p.box((1.74, 0.01, 0.01), (0, 0.075, z), "Cyan", bevel=0)
-    p.box((1.9, 0.04, 0.95), (0, 0.33, 0.45), "Dark", bevel=0.01)
+    p.box((2.9, 0.55, 0.05), (0, 0, -0.025), "Slate", bevel=0.012)
+    p.box((2.7, 0.50, 0.07), (0, 0.01, -0.085), "Dark", bevel=0.012)
+    p.box((2.94, 0.035, 0.07), (0, -0.272, -0.03), "Steel", bevel=0.012)
+    p.box((2.5, 0.004, 0.006), (0, -0.290, -0.03), "Cyan", bevel=0)
+    for x in (-1.42, 1.42):
+        p.prism([(-0.20, -0.05), (0.26, -0.05), (0.20, -0.62), (-0.02, -0.62)], 0.06, "Slate", x=x * 0.985, bevel=0.010)
+    for s in (-1, 1):  # two wings of three shelves (heights as in Shop.Wing), the screen between them
+        for x in (0.50, 1.425):
+            for y in (0.085, 0.315):
+                p.box((0.055, 0.055, 0.98), (s * x, y, 0.47), "Steel", bevel=0.012)
+            p.box((0.040, 0.20, 0.05), (s * x, 0.20, 0.93), "Steel", bevel=0.010)
+            p.box((0.016, 0.24, 0.92), (s * x, 0.205, 0.47), "Slate", bevel=0.004)  # closed ends
+            p.box((0.030, 0.19, 0.03), (s * x, 0.20, 0.07), "Trim", bevel=0.008)
+        p.box((0.98, 0.30, 0.035), (s * 0.9625, 0.19, 0.965), "Steel", bevel=0.010)
+        p.box((0.84, 0.022, 0.008), (s * 0.9625, 0.10, 0.944), "Warm", bevel=0)
+        for k, z in enumerate((0.22, 0.46, 0.70)):
+            p.box((0.90, 0.26, 0.020), (s * 0.9625, 0.19, z - 0.001), "Polymer", bevel=0.005)
+            p.box((0.93, 0.022, 0.042), (s * 0.9625, 0.062, z - 0.006), "Steel", bevel=0.007)
+            p.box((0.84, 0.022, 0.006), (s * 0.9625, 0.088, z - 0.014), "Warm" if k % 2 else "Cool", bevel=0)
+    lean = Matrix.Translation((0, 0.105, 0.47)) @ Matrix.Rotation(math.radians(-8), 4, "X")  # as HoloScreen
+    p.box((0.90, 0.025, 0.60), matrix=lean, mat="Dark", bevel=0.01)
+    for s in (-1, 1):
+        p.box((0.04, 0.20, 0.05), (s * 0.3, 0.21, 0.47), "Trim", bevel=0.01)
+    # Open at the back: a light frame and a wire for each shelf, so nothing stands like a wall before the reactor.
+    for s in (-1, 1):
+        for z in (0.30, 0.54, 0.78):
+            p.rod((s * 0.50, 0.325, z), (s * 1.425, 0.325, z), 0.007, "Trim", 8)
+        p.rod((s * 0.52, 0.335, 0.05), (s * 1.40, 0.335, 0.92), 0.010, "Steel", 8)
+        p.rod((s * 1.40, 0.335, 0.05), (s * 0.52, 0.335, 0.92), 0.010, "Steel", 8)
+        p.vents((s * 0.9625, 0.19, 0.984), (0.62, 0.02, 0.006), 7, 0.034, (0, 1, 0), "Dark")  # the lid is a cooling grille
+        p.bolts([(s * 0.9625 + e, 0.19 + d, 0.984) for e in (-0.42, 0.42) for d in (-0.11, 0.11)], 0.012, (0, 0, 1), "Trim")
+    p.box((0.80, 0.03, 0.46), matrix=lean @ Matrix.Translation((0, 0.03, 0)), mat="Plate", bevel=0.012)  # the back of the screen
+    p.vents(tuple(lean @ Vector((0, 0.047, 0.08))), (0.5, 0.006, 0.014), 7, 0.032, (0, 0, 1), "Dark")
+    for x in (-0.2, 0.2):
+        p.path([(x, 0.15, 0.24), (x * 1.3, 0.27, 0.16), (x * 1.3, 0.27, -0.02)], 0.011, "Rubber", 8)
     p.object("ShopBench", scene, mats)
 
 
@@ -1197,41 +1257,58 @@ def opening(scene, mats):
     p = Part()
     p.tube(2.6, 2.0, 0.7, mat="Plate", seg=8)
     p.tube(2.05, 1.9, 0.75, mat="Dark", seg=8)
+    p.cyl(2.0, 0.05, (0, 0, -0.33), "Dark", seg=8, bevel=0)
     p.torus(2.3, 0.05, (0, 0, 0.38), "Red", seg=48, sides=6)
+    p.torus(1.86, 0.03, (0, 0, -0.1), "Red", seg=48, sides=6)
     for i in range(8):
         a = TAU * i / 8 + TAU / 16
         p.box((0.5, 0.5, 0.9), matrix=Matrix.Translation((2.5 * math.cos(a), 2.5 * math.sin(a), 0)) @ Matrix.Rotation(a, 4, "Z"), mat="Slate", bevel=0.1)
     bmesh.ops.rotate(p.bm, verts=p.bm.verts, matrix=Matrix.Rotation(math.pi / 2, 3, "X"))  # stand it facing along Unity z
+    bmesh.ops.scale(p.bm, vec=(3.0, 3.0, 3.0), verts=p.bm.verts)
     p.object("Opening", scene, mats)
 
 
-# Distinct obstacle sizes (Unity half extents), in the order of the pairs in Layout.Obstacles.
-BLOCKS = ((1, 2, 1), (1.5, 0.75, 1.5), (1.5, 0.75, 1.5), (1.25, 1.25, 1.25), (1.25, 1, 1.25), (0.75, 3, 1), (2, 0.75, 1))
+def relay(scene, mats):
+    """Hangs at every bend of a route: a cut prism floating inside three curved armour shells, where the light is turned."""
+    p = Part()
+    for s in (-1, 1):
+        p.cyl(0.085 if s > 0 else 0.002, 0.16, (0, 0, s * 0.08), "Red", r2=0.002 if s > 0 else 0.085, seg=6, bevel=0)
+        p.lathe([(0.01, s * 0.20), (0.05, s * 0.20), (0.085, s * 0.235), (0.07, s * 0.28), (0.01, s * 0.295)], "Steel", 12, bevel=0.004)
+        p.cyl(0.018, 0.04, (0, 0, s * 0.185), "Red", seg=12, bevel=0)
+    for k in range(3):
+        a = TAU * k / 3
+        p.lathe([(0.165, -0.16), (0.195, -0.13), (0.215, 0.0), (0.195, 0.13), (0.165, 0.16), (0.150, 0.13), (0.172, 0.0), (0.150, -0.13)], "Slate", 8, a, TAU * 0.2, 0.006)
+        p.lathe([(0.205, -0.045), (0.225, -0.035), (0.225, 0.035), (0.205, 0.045)], "Trim", 6, a + TAU * 0.05, TAU * 0.1, 0.004)
+        p.lathe([(0.147, -0.09), (0.153, -0.09), (0.170, 0.0), (0.153, 0.09), (0.147, 0.09), (0.164, 0.0)], "Red", 6, a + TAU * 0.06, TAU * 0.08)
+    p.object("Relay", scene, mats, crisp=35)
 
 
-def pivot_units(scene, mats):
-    arena_box(scene, mats)
-    for i, half in enumerate(BLOCKS):
-        block(scene, mats, half, f"Block{i}")
-    for fn in (shield, start_button, detonator, charge, weapon_parts, sidearm, scattergun, saber_hilt, shop_bench, opening):
-        fn(scene, mats)
+def charge_pad(scene, mats):
+    """What goods stand in on the bench top: a dished socket with a thin charging ring. 14 cm across."""
+    p = Part()
+    p.tube(0.070, 0.056, 0.012, (0, 0, 0.006), "Alloy", seg=40)
+    p.cyl(0.057, 0.004, (0, 0, 0.002), "Rubber", seg=40, bevel=0)
+    p.torus(0.050, 0.0013, (0, 0, 0.0045), "Cool", seg=48, sides=6)
+    for k in range(3):
+        a = TAU * k / 3
+        p.box((0.020, 0.012, 0.014), matrix=Matrix.Rotation(a, 4, "Z") @ Matrix.Translation((0.064, 0, 0.008)), mat="Slate", bevel=0.003)
+    p.object("ChargePad", scene, mats)
+
+
+BUILDERS = (arena_box, supports, hardpoints, ice_shards, shield, control_deck, start_button, overclock_button, purge_button, boss_display, bruiser_core, detonator, charge, weapon_parts, blade, core_items, shop_bench, opening,
+            reactor, energy_cell, flux, handrail, turret_mount, relay, charge_pad)
 
 
 def build():
     scene = clean()
     mats = make_materials()
-    pivot_units(scene, mats)
-    for fn in (reactor, repeater, arc_pylon, rail_lance, aegis, siphon, seed_pod, energy_cell, flux,
-               swarmer, leech, breacher, disruptor, hijacker, handrail,
-               mortar, laser, missile, flak, mine_layer, pulse, drone_bay, drone_prop, mine_prop, core_band,
-               dart, splitter, carrier, mender, bomber, warden, phantom):
-        fn(scene, mats)
-    glove(scene, mats, 1, "GloveRight")
-    glove(scene, mats, -1, "GloveLeft")
-    bake_ao(scene)
+    for fn in BUILDERS:
+        if not ONLY or fn.__name__ in ONLY.split(","):
+            fn(scene, mats)
+    if not os.environ.get("CZ_DRAFT"):  # the occlusion bake is most of the time
+        bake_ao(scene)
     bpy.data.libraries.write(OUT, {scene}, fake_user=True)
-    tris = {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in scene.collection.objects}
-    return tris
+    return {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in scene.collection.objects}
 
 
 result = build()
